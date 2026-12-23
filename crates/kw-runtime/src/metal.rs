@@ -275,31 +275,41 @@ impl Backend for Metal {
         out
     }
 
-    fn run(&self, calls: &[Call<Self>]) -> Result<Duration, RuntimeError> {
-        if calls.is_empty() {
-            return Ok(Duration::ZERO);
-        }
+    fn run_each(&self, batches: &[Vec<Call<Self>>]) -> Result<Vec<Duration>, RuntimeError> {
         let failed = |m: &str| RuntimeError::Execution(m.to_owned());
         autoreleasepool(|_| {
-            let commands = self
-                .queue
-                .commandBuffer()
-                .ok_or(failed("kein Befehlspuffer"))?;
-            let encoder = commands
-                .computeCommandEncoder()
-                .ok_or(failed("kein Encoder"))?;
-            encode(&encoder, calls);
-            encoder.endEncoding();
-            commands.commit();
-            commands.waitUntilCompleted();
-            if let Some(e) = commands.error() {
-                return Err(RuntimeError::Execution(text(&e)));
+            let mut sent = Vec::with_capacity(batches.len());
+            for calls in batches {
+                if calls.is_empty() {
+                    sent.push(None);
+                    continue;
+                }
+                let commands = self.queue.commandBuffer();
+                let commands = commands.ok_or(failed("kein Befehlspuffer"))?;
+                let encoder = commands.computeCommandEncoder();
+                let encoder = encoder.ok_or(failed("kein Encoder"))?;
+                encode(&encoder, calls);
+                encoder.endEncoding();
+                commands.commit();
+                sent.push(Some(commands));
             }
-            if commands.status() != MTLCommandBufferStatus::Completed {
-                return Err(failed("Befehlspuffer nicht abgeschlossen"));
-            }
-            let seconds = commands.GPUEndTime() - commands.GPUStartTime();
-            Ok(Duration::from_secs_f64(seconds.max(0.0)))
+            // Erst auf alle warten: auch nach einem Fehler darf keiner mehr laufen, wenn der
+            // Aufrufer seine Puffer zurueckbekommt.
+            sent.iter().flatten().for_each(|c| c.waitUntilCompleted());
+            let time = |c: Option<Obj<dyn MTLCommandBuffer>>| {
+                let Some(c) = c else {
+                    return Ok(Duration::ZERO);
+                };
+                if let Some(e) = c.error() {
+                    return Err(RuntimeError::Execution(text(&e)));
+                }
+                if c.status() != MTLCommandBufferStatus::Completed {
+                    return Err(failed("Befehlspuffer nicht abgeschlossen"));
+                }
+                let seconds = c.GPUEndTime() - c.GPUStartTime();
+                Ok(Duration::from_secs_f64(seconds.max(0.0)))
+            };
+            sent.into_iter().map(time).collect()
         })
     }
 }

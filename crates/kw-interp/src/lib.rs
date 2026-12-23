@@ -4,6 +4,7 @@
 //! Absenkung und Passes ohne GPU pruefen.
 
 mod bounds;
+mod dot;
 mod eval;
 mod index;
 mod loops;

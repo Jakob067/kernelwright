@@ -21,6 +21,7 @@ kw-passes = { path = "../kw-passes" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 kw-runtime = { path = "../kw-runtime" }
+kw-search = { path = "../kw-search" }
 
 [lints]
 workspace = true

@@ -34,8 +34,14 @@ pub trait Backend {
     /// Schreibt `data` an den Anfang des Puffers.
     fn upload(&self, to: &mut Self::Buffer, data: &[u8]) -> Result<(), RuntimeError>;
     fn download(&self, from: &Self::Buffer) -> Vec<u8>;
+    /// Fuehrt die Folgen ohne Pause nacheinander aus und wartet auf das Ende. Liefert die GPU-Zeit
+    /// je Folge. Folgen, die in denselben Puffer schreiben, ueberlappen sich nicht.
+    fn run_each(&self, batches: &[Vec<Call<Self>>]) -> Result<Vec<Duration>, RuntimeError>;
+
     /// Fuehrt die Aufrufe nacheinander aus und wartet auf das Ende. Liefert die GPU-Zeit.
-    fn run(&self, calls: &[Call<Self>]) -> Result<Duration, RuntimeError>;
+    fn run(&self, calls: &[Call<Self>]) -> Result<Duration, RuntimeError> {
+        Ok(self.run_each(&[calls.to_vec()])?.into_iter().sum())
+    }
 }
 
 /// Ein Kernelstart. Entsteht nur in `Executable::calls`, das die Puffergroessen prueft.

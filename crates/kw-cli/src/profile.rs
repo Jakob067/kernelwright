@@ -4,42 +4,10 @@ use kw_interp::Tensor;
 use kw_ir::{DType, FloatFormat, Graph, Scalar, Ty};
 use kw_passes::{Options, estimate, lower_fixed};
 use kw_runtime::{Backend, Call, Executable, Metal};
+use kw_search::{Stopwatch, median};
 use std::fmt::Write;
-use std::time::Duration;
 
-/// Je Messung laeuft ein Kernel so oft hintereinander, dass der Takt der GPU hochfaehrt.
-const TARGET: Duration = Duration::from_millis(4);
 const ROUNDS: usize = 9;
-
-/// Median und Minimum der Zeit je Start, in Sekunden. Die Kernel wechseln sich ab, damit
-/// langsames Driften alle gleich trifft.
-pub fn times<B: Backend>(device: &B, calls: &[Call<B>]) -> Result<Vec<[f64; 2]>, String> {
-    let run = |c: &Call<B>, n: usize| {
-        let t = device.run(&vec![c.clone(); n]).map_err(|e| e.to_string())?;
-        Ok::<_, String>(t.as_secs_f64() / n as f64)
-    };
-    let mut repeats = Vec::new();
-    for c in calls {
-        run(c, 1)?;
-        let first = run(c, 4)?;
-        repeats.push(
-            (TARGET.as_secs_f64() / first.max(1e-7))
-                .ceil()
-                .clamp(1.0, 2000.0) as usize,
-        );
-    }
-    let mut samples = vec![Vec::new(); calls.len()];
-    for _ in 0..ROUNDS {
-        for ((c, &n), s) in calls.iter().zip(&repeats).zip(&mut samples) {
-            s.push(run(c, n)?);
-        }
-    }
-    let summary = |mut s: Vec<f64>| {
-        s.sort_by(f64::total_cmp);
-        [s[s.len() / 2], s[0]]
-    };
-    Ok(samples.into_iter().map(summary).collect())
-}
 
 /// Feste Pseudozufallswerte; Ganzzahlen klein, damit sie als Indizes taugen.
 fn values(ty: &Ty) -> Result<Tensor, String> {
@@ -89,10 +57,15 @@ pub fn profile(g: &Graph, fixed: &[usize], options: Options) -> Result<String, S
     device.run(&calls).map_err(|e| e.to_string())?;
     let mut out = String::from("Start Kernel  gemessen/us  Minimum/us  geschaetzt/us  Puffer\n");
     let mut total = [0.0; 3];
-    for (i, ([median, min], l)) in times(&device, &calls)?.iter().zip(&p.launches).enumerate() {
+    for (i, (call, l)) in calls.iter().zip(&p.launches).enumerate() {
+        let one = std::slice::from_ref(call);
+        let times = Stopwatch::default().time(&device, one);
+        let times = times.map_err(|e| e.to_string())?.concat();
+        let min = times.iter().copied().fold(f64::INFINITY, f64::min);
+        let median = median(&times);
         let guess = estimate(&p.kernels[l.kernel]);
         let once = i < p.prepared;
-        for (t, x) in total.iter_mut().zip([*median, *min, guess]) {
+        for (t, x) in total.iter_mut().zip([median, min, guess]) {
             *t += if once { 0.0 } else { x * 1e6 };
         }
         let args: Vec<String> = l

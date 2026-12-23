@@ -1,10 +1,11 @@
+use crate::dot::Dot;
 use crate::index::{gather_sources, reduce_groups, view_sources};
 use crate::loops::MemoryError;
 use crate::tensor::{Tensor, TensorError};
 use kw_ir::loops::{Acc, ProgramError};
 use kw_ir::{
     BinaryOp, CmpOp, Composite, DType, FloatFormat, Graph, IrError, NodeId, Op, ReduceOp, Scalar,
-    Ty, UnaryOp, VerifyError, ViewOp, int_to_f64_odd, lower_composite, verify,
+    Ty, UnaryOp, VerifyError, ViewOp, int_to_f64_odd, verify,
 };
 use std::fmt;
 
@@ -81,7 +82,7 @@ impl From<VerifyError> for InterpError {
     }
 }
 
-type Res<T> = Result<T, InterpError>;
+pub(crate) type Res<T> = Result<T, InterpError>;
 
 /// Werte aller Knoten in Arena-Reihenfolge.
 pub fn eval(g: &Graph, inputs: &[Tensor]) -> Res<Vec<Tensor>> {
@@ -178,44 +179,43 @@ fn eval_op(op: &Op, ty: &Ty, values: &[Tensor], inputs: &[Tensor]) -> Res<Vec<Sc
                 .collect()
         }
         Op::Composite(c) => {
-            let (g, args) = lowered(c, values)?;
-            let out = eval_outputs(&g, &args)?;
-            Ok(out.into_iter().flat_map(|t| t.data().to_vec()).collect())
+            let (dot, [a, b]) = factors(op, c, values)?;
+            let sum = if dot.widen { DType::F32 } else { ty.dtype };
+            dot.each(|_, pairs| {
+                let mut failed = None;
+                let products = pairs.map_while(|(i, j)| {
+                    let v = binary(BinaryOp::Mul, a[i], b[j]);
+                    v.map_err(|e| failed = Some(e)).ok()
+                });
+                let v = reduce(ReduceOp::Sum, sum, products)?;
+                failed.map_or_else(|| cast(ty.dtype, v), Err)
+            })
         }
     }
 }
 
-/// Zerlegung als eigener Graph mit den Operanden als Eingaben 0 und 1.
-pub(crate) fn lowered(c: &Composite, values: &[Tensor]) -> Res<(Graph, Vec<Tensor>)> {
-    let op = Op::Composite(c.clone());
+/// Zerlegung eines Composite und seine beiden Faktoren in dem Datentyp, in dem multipliziert wird.
+pub(crate) fn factors(op: &Op, c: &Composite, values: &[Tensor]) -> Res<(Dot, [Vec<Scalar>; 2])> {
     let args: Vec<Tensor> = op
         .operands()
         .iter()
         .map(|o| values[o.index()].clone())
         .collect();
-    let mut g = Graph::new();
-    let (a, b) = (
-        g.input(args[0].ty().clone())?,
-        g.input(args[1].ty().clone())?,
-    );
-    let c = match c.clone() {
-        Composite::MatMul { .. } => Composite::MatMul { a, b },
-        Composite::Conv2d {
-            stride,
-            dilation,
-            groups,
-            ..
-        } => Composite::Conv2d {
-            x: a,
-            w: b,
-            stride,
-            dilation,
-            groups,
-        },
+    let dot = Dot::new(c, [args[0].ty(), args[1].ty()])?;
+    let wide = |t: &Tensor| -> Res<Vec<Scalar>> {
+        let data = t.data().iter();
+        data.map(|&s| {
+            if dot.widen {
+                cast(DType::F32, s)
+            } else {
+                Ok(s)
+            }
+        })
+        .collect()
     };
-    let out = lower_composite(&mut g, &c)?;
-    g.set_outputs(vec![out])?;
-    Ok((g, args))
+    let out = eval_outputs(&dot.factors, &args)?;
+    let both = [wide(&out[0])?, wide(&out[1])?];
+    Ok((dot, both))
 }
 
 /// Rechnet eine Gleitkommafunktion in f64 und rundet einmal. Fuer +, -, *, / und sqrt ist das
@@ -362,7 +362,7 @@ pub(crate) fn cast(d: DType, a: Scalar) -> Res<Scalar> {
     }
 }
 
-fn reduce(op: ReduceOp, d: DType, xs: impl Iterator<Item = Scalar>) -> Res<Scalar> {
+pub(crate) fn reduce(op: ReduceOp, d: DType, xs: impl Iterator<Item = Scalar>) -> Res<Scalar> {
     if d.is_float() && op == ReduceOp::Sum {
         // Summe in f64, einmal gerundet. Start bei +0.0: sum([]) = sum([-0.0]) = +0.0.
         return float(

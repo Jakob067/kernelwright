@@ -2,7 +2,7 @@
 //! Element liefern darf. Intervalle statt Ableitungen, weil sie auch an Knicken und Polen stimmen.
 //! Welche Fehler die Gegenseite machen darf, steht in `Platform`.
 
-use crate::eval::{InterpError, binary_f64, lowered, unary_f64};
+use crate::eval::{self, Res, binary_f64, factors, unary_f64};
 use crate::index::{gather_sources, reduce_groups, view_sources};
 use crate::tensor::Tensor;
 use kw_ir::{BinaryOp, CmpOp, DType, FloatFormat, Graph, NodeId, Op, ReduceOp, Scalar, UnaryOp};
@@ -106,8 +106,6 @@ impl Bound {
     }
 }
 
-type Res<T> = Result<T, InterpError>;
-
 /// Schranken aller Knoten. `values` stammt aus `eval` auf demselben Graphen; Eingaben sind exakt.
 pub fn bounds(g: &Graph, values: &[Tensor], p: Platform) -> Res<Vec<Vec<Bound>>> {
     let exact: Vec<Vec<Bound>> = g
@@ -115,39 +113,67 @@ pub fn bounds(g: &Graph, values: &[Tensor], p: Platform) -> Res<Vec<Vec<Bound>>>
         .iter()
         .map(|t| vec![Exact; t.shape.numel() as usize])
         .collect();
-    bounds_from(p, g, values, &exact, false)
+    bounds_from(p, g, values, &exact)
 }
 
-/// `contracted`: der Graph ist die Zerlegung eines Composite. Dort darf eine Implementierung
-/// mul + add zu FMA zusammenziehen oder breiter akkumulieren, das Produkt wird dann nie gerundet.
-/// Ueberlaeuft es nur durch diese Rundung, haengt das Ergebnis von der Implementierung ab.
+/// Schranken der ausgeschriebenen Zerlegung eines Composite, als Gegenprobe zu `dot`.
+#[cfg(test)]
+pub(crate) fn contracted(g: &Graph, values: &[Tensor], p: Platform) -> Res<Vec<Vec<Bound>>> {
+    let mut all: Vec<Vec<Bound>> = Vec::new();
+    let types = g.input_types();
+    let exact = |t: &&kw_ir::Ty| vec![Exact; t.shape.numel() as usize];
+    let inputs: Vec<Vec<Bound>> = types.iter().map(exact).collect();
+    for (id, n) in g.ids().zip(g.nodes()) {
+        let mut b = node_bounds(p, id, &n.op, values, &all, &inputs)?;
+        let of = |n: NodeId| values[n.index()].data();
+        for (i, b) in b.iter_mut().enumerate() {
+            match n.op {
+                Op::Reduce { .. } => *b = contracted_sum(of(id)[i], *b),
+                Op::Binary(BinaryOp::Mul, x, y) => {
+                    *b = contracted_product(of(x)[i], of(y)[i], of(id)[i], *b);
+                }
+                _ => {}
+            }
+        }
+        all.push(b);
+    }
+    Ok(all)
+}
+
+/// In einem Composite darf eine Implementierung mul + add zu FMA zusammenziehen oder breiter
+/// akkumulieren, das Produkt wird dann nie gerundet. Ueberlaeuft es nur durch diese Rundung, haengt
+/// das Ergebnis von der Implementierung ab.
+fn contracted_product(x: Scalar, y: Scalar, v: Scalar, b: Bound) -> Bound {
+    let infinite = |s: Scalar| s.as_float().is_some_and(f64::is_infinite);
+    if infinite(v) && !infinite(x) && !infinite(y) {
+        return Unknown;
+    }
+    b
+}
+
+/// Auch der Startwert der Summe ist dort frei: lauter -0.0 ergeben je nach BLAS +0.0 oder -0.0.
+fn contracted_sum(v: Scalar, b: Bound) -> Bound {
+    if b == Exact && v.as_float() == Some(0.0) {
+        return Range(0.0, 0.0);
+    }
+    b
+}
+
+/// Schranke von `x * y` mit dem Referenzwert `v`.
+fn product(p: Platform, x: Arg, y: Arg, v: Scalar) -> Bound {
+    let b = binary(p, BinaryOp::Mul, p.flushed(x), p.flushed(y), v);
+    p.flushed((v, b)).1
+}
+
 fn bounds_from(
     p: Platform,
     g: &Graph,
     values: &[Tensor],
     inputs: &[Vec<Bound>],
-    contracted: bool,
 ) -> Res<Vec<Vec<Bound>>> {
-    let infinite = |s: Scalar| s.as_float().is_some_and(f64::is_infinite);
     let mut all: Vec<Vec<Bound>> = Vec::with_capacity(g.nodes().len());
     for (id, n) in g.ids().zip(g.nodes()) {
-        let mut b = node_bounds(p, id, &n.op, values, &all, inputs)?;
-        // Startwert der Summe ist dort ebenfalls frei: lauter -0.0 ergeben je nach BLAS +0.0 oder -0.0.
-        if contracted && matches!(n.op, Op::Reduce { .. }) {
-            for (b, v) in b.iter_mut().zip(values[id.index()].data()) {
-                if *b == Exact && v.as_float() == Some(0.0) {
-                    *b = Range(0.0, 0.0);
-                }
-            }
-        }
-        if let (true, Op::Binary(BinaryOp::Mul, x, y)) = (contracted, &n.op) {
-            let of = |n: NodeId| values[n.index()].data();
-            for (i, b) in b.iter_mut().enumerate() {
-                if infinite(of(id)[i]) && !infinite(of(*x)[i]) && !infinite(of(*y)[i]) {
-                    *b = Unknown;
-                }
-            }
-        }
+        let b = node_bounds(p, id, &n.op, values, &all, inputs)?;
         all.push(b);
     }
     Ok(all)
@@ -265,18 +291,32 @@ fn node_bounds(
                 .collect()
         }
         Op::Composite(c) => {
-            let (g, args) = lowered(c, values)?;
-            let arg_bounds: Vec<_> = op
-                .operands()
-                .iter()
-                .map(|o| all[o.index()].clone())
-                .collect();
-            let inner = crate::eval(&g, &args)?;
-            let b = bounds_from(p, &g, &inner, &arg_bounds, true)?;
-            g.outputs()
-                .iter()
-                .flat_map(|o| b[o.index()].clone())
-                .collect()
+            let of = op.operands();
+            let args = [&values[of[0].index()], &values[of[1].index()]].map(Clone::clone);
+            let (dot, wide) = factors(op, c, values)?;
+            let narrow = eval::eval(&dot.factors, &args)?;
+            let known: Vec<_> = of.iter().map(|o| all[o.index()].clone()).collect();
+            let known = bounds_from(p, &dot.factors, &narrow, &known)?;
+            let factor = |which: usize| -> Vec<Arg> {
+                let n = dot.factors.outputs()[which].index();
+                let each = known[n].iter().zip(narrow[n].data()).zip(&wide[which]);
+                each.map(|((&b, &v), &w)| (w, cast(p, w.dtype(), (v, b), w)))
+                    .collect()
+            };
+            let (a, b) = (factor(0), factor(1));
+            dot.each(|i, pairs| {
+                let mut products = Vec::new();
+                for (i, j) in pairs {
+                    let v = eval::binary(BinaryOp::Mul, a[i].0, b[j].0)?;
+                    let bound = product(p, a[i], b[j], v);
+                    products.push((v, contracted_product(a[i].0, b[j].0, v, bound)));
+                }
+                let v = out.data()[i];
+                let sum = if dot.widen { DType::F32 } else { v.dtype() };
+                let sum = eval::reduce(ReduceOp::Sum, sum, products.iter().map(|x| x.0))?;
+                let bound = contracted_sum(sum, reduce(p, ReduceOp::Sum, &products, sum));
+                Ok(cast(p, v.dtype(), (sum, bound), v))
+            })?
         }
     })
 }
