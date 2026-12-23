@@ -1,6 +1,7 @@
-"""Testmodelle mit zufaelligen Gewichten und festen Formen, zum Entwickeln (Etappe C).
+"""Testmodelle mit zufaelligen Gewichten und festen Formen, zum Entwickeln (Etappe C und D).
 
     .venv/bin/python bench/models.py NAME DATEI     Graph-IR des Modells schreiben, fuer `kw profile`
+                                                    und als Quelle echter Kernel (`bench/graphs/`)
 """
 import logging
 import sys
@@ -19,7 +20,7 @@ import kernelwright as kw
 def make(name):
     """(Modell, Eingaben) auf der CPU."""
     torch.manual_seed(0)
-    if name in ("resnet18", "mobilenet_v3_large"):
+    if name in VISION:
         import torchvision
         model = getattr(torchvision.models, name)()
         # Mit Zufallsgewichten und Statistik 0/1 schrumpfen die Werte je Schicht bis zum Unterlauf, und
@@ -30,17 +31,31 @@ def make(name):
         with torch.no_grad():
             model.train()(torch.randn(8, 3, 224, 224))
         return model.eval(), (torch.randn(1, 3, 224, 224),)
-    from transformers import GPT2Config, GPT2LMHeadModel, MambaConfig, MambaForCausalLM
+    from transformers import (GPT2Config, GPT2LMHeadModel, LlamaConfig, LlamaForCausalLM, MambaConfig,
+                              MambaForCausalLM, OPTConfig, OPTForCausalLM)
     if name == "gpt2":
         config = GPT2Config(n_layer=4, n_embd=256, n_head=4, use_cache=False)
         return GPT2LMHeadModel(config).eval(), (torch.randint(0, 50257, (1, 128)),)
     if name == "mamba":
         config = MambaConfig(vocab_size=1024, hidden_size=256, num_hidden_layers=2, use_cache=False)
         return MambaForCausalLM(config).eval(), (torch.randint(0, 1024, (1, 64)),)
-    raise SystemExit(f"Modell {name} unbekannt: {', '.join(NAMES)}")
+    if name == "llama":
+        config = LlamaConfig(vocab_size=8000, hidden_size=384, intermediate_size=1024, num_hidden_layers=2,
+                             num_attention_heads=6, num_key_value_heads=6, use_cache=False)
+        return LlamaForCausalLM(config).eval(), (torch.randint(0, 8000, (1, 96)),)
+    if name == "opt":
+        config = OPTConfig(vocab_size=8000, hidden_size=320, word_embed_proj_dim=320, ffn_dim=1280,
+                           num_hidden_layers=2, num_attention_heads=5, use_cache=False)
+        return OPTForCausalLM(config).eval(), (torch.randint(0, 8000, (1, 80)),)
+    raise SystemExit(f"Modell {name} unbekannt: {', '.join(NAMES + CORPUS)}")
 
 
+VISION = ("resnet18", "mobilenet_v3_large", "squeezenet1_1", "shufflenet_v2_x1_0", "mnasnet1_0",
+          "regnet_y_400mf")
+# Entwicklungsmodelle: ganz gemessen (Gate C).
 NAMES = ("resnet18", "mobilenet_v3_large", "gpt2", "mamba")
+# Nur Quelle weiterer Kernel fuer Suche und Kostenmodell.
+CORPUS = ("squeezenet1_1", "shufflenet_v2_x1_0", "mnasnet1_0", "regnet_y_400mf", "llama", "opt")
 
 
 def tensor(out):
@@ -65,5 +80,5 @@ if __name__ == "__main__":
     with torch.no_grad():
         torch.compile(model, backend="kernelwright", options={"freezing": True})(*args)
     (program,) = programs
-    Path(path).write_text(str(program.graph))
-    print("fest:", *program.fixed)
+    fixed = ",".join(map(str, program.fixed))
+    Path(path).write_text(f"# fest {fixed}\n{program.graph}")

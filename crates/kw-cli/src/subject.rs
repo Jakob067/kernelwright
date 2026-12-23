@@ -84,7 +84,10 @@ impl Lowering {
             })
         };
         let program = lower_planned(g, &fixed, self.options, &mut planner);
-        failed.map_or_else(|| program.map_err(rejected), |e| Err(rejected(e)))
+        failed.map_or_else(
+            || program.map(|(p, _)| p).map_err(rejected),
+            |e| Err(rejected(e)),
+        )
     }
 }
 

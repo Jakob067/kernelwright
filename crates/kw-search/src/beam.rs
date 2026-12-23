@@ -1,7 +1,7 @@
 //! Beam Search ueber `Step`, bewertet durch Messung oder eine andere Rangfolge.
 
-use crate::space::{Step, kernel, replay, steps};
-use kw_ir::loops::Kernel;
+use crate::space::{Step, replay, steps};
+use kw_ir::loops::Program;
 use kw_passes::{LowerError, Problem};
 use std::collections::HashSet;
 
@@ -19,22 +19,25 @@ impl Default for Limits {
     }
 }
 
-/// Ein Plan mit seinem Kernel und der Bewertung in Sekunden.
+/// Ein Plan und das Programm aus genau diesem Kernel (`Problem::alone`).
 #[derive(Clone, PartialEq, Debug)]
-pub struct Candidate {
+pub struct Variant {
     pub steps: Vec<Step>,
-    pub kernel: Kernel,
-    pub seconds: f64,
+    pub program: Program,
 }
 
+impl Variant {
+    pub fn new(p: &Problem, steps: Vec<Step>) -> Result<Self, LowerError> {
+        let program = p.alone(&replay(&steps))?;
+        Ok(Self { steps, program })
+    }
+}
+
+/// Eine Variante mit ihrer Bewertung in Sekunden.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Found {
-    /// Aufsteigend nach Zeit; `[0]` ist der beste Plan.
-    pub beam: Vec<Candidate>,
-    /// Bewertung des festen Regelwerks.
-    pub fixed: f64,
-    /// Verschiedene Kernel, die bewertet wurden.
-    pub tried: usize,
+pub struct Candidate {
+    pub variant: Variant,
+    pub seconds: f64,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -43,33 +46,43 @@ pub enum SearchError<E> {
     Score(E),
 }
 
-/// Sucht den schnellsten Plan fuer `p`. `score` bewertet mehrere Kernel derselben Aufgabe auf einmal
-/// und antwortet in deren Reihenfolge mit Sekunden; `None` heisst nicht ausfuehrbar.
+/// Sucht schnelle Plaene fuer `p`. `score` bewertet mehrere Varianten auf einmal und antwortet in
+/// deren Reihenfolge mit Sekunden.
 ///
 /// Endet, wenn eine Runde den besten Plan nicht mehr verbessert, oder nach `limits.depth` Schritten.
+/// Liefert alles, was bewertet wurde, aufsteigend nach Zeit; bei Gleichstand der kuerzere Weg zuerst.
 pub fn search<E>(
     p: &Problem,
     limits: Limits,
-    mut score: impl FnMut(&[Kernel]) -> Result<Vec<Option<f64>>, E>,
-) -> Result<Found, SearchError<E>> {
-    let start = kernel(p, &replay([])).map_err(SearchError::Lower)?;
-    let first = score(std::slice::from_ref(&start)).map_err(SearchError::Score)?;
-    let fixed = first.first().copied().flatten().unwrap_or(f64::INFINITY);
-    let mut seen = HashSet::from([start.clone()]);
-    let mut all = vec![Candidate {
-        steps: Vec::new(),
-        kernel: start,
-        seconds: fixed,
-    }];
-    let mut beam = all.clone();
+    mut score: impl FnMut(&[Variant]) -> Result<Vec<f64>, E>,
+) -> Result<Vec<Candidate>, SearchError<E>> {
+    let mut seen = HashSet::new();
+    let mut fresh = |v: &Variant| {
+        let launch = &v.program.launches[0];
+        seen.insert((v.program.kernels[0].clone(), launch.args.clone()))
+    };
+    let mut rate = |new: Vec<Variant>| {
+        let times = score(&new).map_err(SearchError::Score)?;
+        let rated = new.into_iter().zip(times);
+        let mut out: Vec<_> = rated
+            .map(|(variant, seconds)| Candidate { variant, seconds })
+            .collect();
+        out.sort_by(|a, b| a.seconds.total_cmp(&b.seconds));
+        Ok(out)
+    };
+    let start = Variant::new(p, Vec::new()).map_err(SearchError::Lower)?;
+    fresh(&start);
+    let mut beam = rate(vec![start])?;
+    let mut all = beam.clone();
     for _ in 0..limits.depth {
         let mut new = Vec::new();
-        for c in &beam {
-            for step in steps(p, &replay(&c.steps), &c.kernel) {
-                let path = [c.steps.as_slice(), &[step]].concat();
-                match kernel(p, &replay(&path)) {
-                    Ok(k) if seen.insert(k.clone()) => new.push((path, k)),
-                    // Schritt ohne Wirkung oder auf einem zweiten Weg erreicht.
+        for Candidate { variant, .. } in &beam {
+            let plan = replay(&variant.steps);
+            for step in steps(p, &plan, &variant.program.kernels[0]) {
+                let path = [variant.steps.as_slice(), &[step]].concat();
+                match Variant::new(p, path) {
+                    // Sonst ein Schritt ohne Wirkung oder auf einem zweiten Weg erreicht.
+                    Ok(v) if fresh(&v) => new.push(v),
                     Ok(_) => {}
                     Err(LowerError::TooManyThreads(_) | LowerError::TooSlow(_)) => {}
                     Err(e) => return Err(SearchError::Lower(e)),
@@ -79,35 +92,16 @@ pub fn search<E>(
         if new.is_empty() {
             break;
         }
-        let kernels: Vec<Kernel> = new.iter().map(|(_, k)| k.clone()).collect();
-        let times = score(&kernels).map_err(SearchError::Score)?;
         let best = all[0].seconds;
-        let scored = new
-            .into_iter()
-            .zip(times)
-            .filter_map(|((steps, kernel), t)| {
-                Some(Candidate {
-                    steps,
-                    kernel,
-                    seconds: t?,
-                })
-            });
-        let mut next: Vec<Candidate> = scored.collect();
-        next.sort_by(|a, b| a.seconds.total_cmp(&b.seconds));
-        next.truncate(limits.width);
-        all.extend(next.iter().cloned());
+        beam = rate(new)?;
+        all.extend(beam.iter().cloned());
         all.sort_by(|a, b| a.seconds.total_cmp(&b.seconds));
-        beam = next;
+        beam.truncate(limits.width);
         if all[0].seconds >= best {
             break;
         }
     }
-    all.truncate(limits.width.max(1));
-    Ok(Found {
-        beam: all,
-        fixed,
-        tried: seen.len(),
-    })
+    Ok(all)
 }
 
 #[cfg(test)]
@@ -122,54 +116,48 @@ mod tests {
 return %2";
 
     /// Kuenstliche, aber je Kernel feste Zeit.
-    fn time(k: &Kernel) -> f64 {
-        let hash = k
-            .to_string()
+    fn time(v: &Variant) -> f64 {
+        let text = v.program.kernels[0].to_string();
+        let hash = text
             .bytes()
             .fold(7u32, |h, b| h.wrapping_mul(31) ^ u32::from(b));
         1.0 + f64::from(hash % 1000)
     }
 
     #[test]
-    fn finds_the_best_of_what_it_tried_and_replays_it() {
+    fn rates_every_kernel_once_and_replays_what_it_found() {
         let p = Problem::parse(PRODUCT).unwrap();
-        let mut best = f64::INFINITY;
-        let mut count = 0;
-        let found = search(&p, Limits::default(), |ks: &[Kernel]| {
-            count += ks.len();
-            let t: Vec<_> = ks.iter().map(|k| Some(time(k))).collect();
-            best = t.iter().flatten().copied().fold(best, f64::min);
+        let (mut best, mut count) = (f64::INFINITY, 0);
+        let found = search(&p, Limits::default(), |vs: &[Variant]| {
+            count += vs.len();
+            let t: Vec<_> = vs.iter().map(time).collect();
+            best = t.iter().copied().fold(best, f64::min);
             Ok::<_, Infallible>(t)
         })
         .unwrap();
-        assert_eq!(found.beam[0].seconds, best);
-        assert_eq!(
-            found.tried, count,
-            "jeder Kernel wird genau einmal bewertet"
+        assert_eq!((found[0].seconds, found.len()), (best, count));
+        assert!(found.is_sorted_by(|a, b| a.seconds <= b.seconds));
+        assert!(
+            found[0].variant.steps.len() > 1,
+            "{:?}",
+            found[0].variant.steps
         );
-        assert!(found.beam.is_sorted_by(|a, b| a.seconds <= b.seconds));
-        for c in &found.beam {
-            assert_eq!(kernel(&p, &replay(&c.steps)).unwrap(), c.kernel);
+        let kernels: HashSet<_> = found
+            .iter()
+            .map(|c| &c.variant.program.kernels[0])
+            .collect();
+        assert_eq!(kernels.len(), count);
+        for c in &found {
+            let again = Variant::new(&p, c.variant.steps.clone()).unwrap();
+            assert_eq!(again, c.variant);
         }
     }
 
     #[test]
-    fn the_fixed_rules_win_ties_and_unrunnable_plans_never_win() {
+    fn the_fixed_rules_win_ties() {
         let p = Problem::parse(PRODUCT).unwrap();
-        let same = |ks: &[Kernel]| Ok::<_, Infallible>(vec![Some(1.0); ks.len()]);
+        let same = |vs: &[Variant]| Ok::<_, Infallible>(vec![1.0; vs.len()]);
         let found = search(&p, Limits::default(), same).unwrap();
-        assert_eq!((found.beam[0].steps.len(), found.beam[0].seconds), (0, 1.0));
-
-        let mut first = true;
-        let broken = |ks: &[Kernel]| {
-            let t = if std::mem::take(&mut first) {
-                Some(1.0)
-            } else {
-                None
-            };
-            Ok::<_, Infallible>(vec![t; ks.len()])
-        };
-        let found = search(&p, Limits::default(), broken).unwrap();
-        assert_eq!(found.beam.len(), 1);
+        assert!(found[0].variant.steps.is_empty());
     }
 }

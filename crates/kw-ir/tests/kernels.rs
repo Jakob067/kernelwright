@@ -429,3 +429,57 @@ fn a_block_determines_group_and_thread_from_both_axes() {
         }
     }
 }
+
+/// Zwei Phasen in einer Gruppe: 4 SIMD-Gruppen summieren eine Zeile, 2 verteilen die Ausgabe.
+const PHASES: &str = "\
+kernel {
+  m0 = buffer f32[384]
+  m1 = buffer mut f32[180]
+  m2 = buffer mut f32[3]
+  a0 = reduce.sum f32
+  a1 = reduce.sum f32
+  for i0 in 0..3 group.0 {
+    for i1 in 0..4 simd carries a0 {
+      for i2 in 0..32 lane carries a1 {
+        %0 = load m0[i0*128 + i1*32 + i2] : f32
+        a1 <- %0
+      }
+      %1 = read a1 : f32
+      a0 <- %1
+    }
+    %2 = read a0 : f32
+    m2[i0] <- %2
+    for i3 in 0..2 simd {
+      for i4 in 0..30 lane {
+        m1[i0*60 + i3*30 + i4] <- %2
+      }
+    }
+  }
+}
+";
+
+#[test]
+fn phases_share_a_group() {
+    assert_eq!(check(PHASES), Ok(()));
+    let grid = parse_kernel(PHASES).unwrap().grid();
+    assert_eq!((grid.groups, grid.threads), ([3, 1, 1], [128, 1, 1]));
+    for (from, to, want) in [
+        // Nur Simd-Schleifen kennen die Barriere.
+        ("0..2 simd", "0..2 thread.0", "allein in ihrem Rumpf"),
+        ("0..4 simd carries a0", "0..4 thread.0 carries a0", "allein"),
+        ("0..3 group.0", "0..3 seq", "innerhalb einer sequenziellen"),
+        ("0..3 group.0", "0..3 group.0 carries a0", "Reduktion nur"),
+        (
+            "0..4 simd carries a0",
+            "0..33 simd carries a0",
+            "mehr SIMD-Gruppen",
+        ),
+        ("m2[i0]", "m2[0]", "disjunkt"),
+    ] {
+        assert!(PHASES.contains(from), "{from}");
+        match check(&PHASES.replacen(from, to, 1)) {
+            Ok(()) => panic!("angenommen: {to}"),
+            Err(e) => assert!(e.to_string().contains(want), "{to}: '{e}' statt '{want}'"),
+        }
+    }
+}

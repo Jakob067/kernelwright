@@ -78,6 +78,11 @@ pub fn msl(k: &Kernel, name: &str) -> Res<String> {
         out: format!("[[max_total_threads_per_threadgroup({threads})]]\nkernel void {name}("),
         depth: 1,
         open: vec![false; k.accs.len()],
+        simds: if k.uses_simd() {
+            k.grid().threads[0] as i64 / LANES
+        } else {
+            0
+        },
         simd: false,
         lane: false,
         widened: widened(k),
@@ -318,6 +323,8 @@ struct Emitter<'a> {
     depth: usize,
     /// Akkumulatoren, deren aeusserste tragende Schleife gerade offen ist.
     open: Vec<bool>,
+    /// SIMD-Gruppen je Threadgruppe, 0 ohne Simd-Schleife.
+    simds: i64,
     /// Innerhalb der Simd-Schleife; dort innerhalb einer Lane-Schleife oder Kachel.
     simd: bool,
     lane: bool,
@@ -509,10 +516,20 @@ impl Emitter<'_> {
                         self.body(body)?;
                     }
                     Exec::Simd => {
+                        // Eine schmale Phase laesst SIMD-Gruppen aus.
+                        let guard = if n < self.simds {
+                            format!("if (simd_at < {n}) ")
+                        } else {
+                            String::new()
+                        };
+                        self.line(&format!("{guard}{{"));
+                        self.depth += 1;
                         self.line(&format!("const {ty} {i} = {ty}(simd_at);"));
                         self.simd = true;
                         self.body(body)?;
                         self.simd = false;
+                        self.depth -= 1;
+                        self.line("}");
                     }
                     Exec::Lane => {
                         self.lane = true;
@@ -548,6 +565,9 @@ impl Emitter<'_> {
                     if across_lanes(std::slice::from_ref(s), *a) {
                         self.combine(*a);
                     }
+                    if *exec == Exec::Simd {
+                        self.exchange(*a, n)?;
+                    }
                 }
                 Ok(())
             }
@@ -573,10 +593,11 @@ impl Emitter<'_> {
             Stmt::Store { mem, at, val } => {
                 let at = self.ix(at)?.text;
                 // Ausserhalb von Lane rechnen alle Spuren denselben Wert.
-                let once = if self.simd && !self.lane {
-                    "if (lane_at == 0) "
-                } else {
-                    ""
+                let once = match (self.simds, self.simd, self.lane) {
+                    (0, ..) | (_, _, true) => "",
+                    (_, true, false) => "if (lane_at == 0) ",
+                    // Neben den Phasen laeuft jeder Thread der Gruppe mit.
+                    (_, false, false) => "if (simd_at == 0 && lane_at == 0) ",
                 };
                 self.line(&format!("{once}m{}[{at}] = v{};", mem.0, val.0));
                 Ok(())
@@ -590,6 +611,26 @@ impl Emitter<'_> {
             }
             Stmt::Tile(t) => self.tile(t),
         }
+    }
+
+    /// Vereinigt die Teilergebnisse von `n` SIMD-Gruppen: jede legt ihres in den Speicher der
+    /// Threadgruppe, nach der Barriere liest Spur i das der Gruppe i, und die Spuren vereinigen sie.
+    fn exchange(&mut self, acc: AccId, n: i64) -> Res<()> {
+        let a = self.k.accs[acc.index()];
+        let start = constant(a.neutral().ok_or(CodegenError::NoNeutral(a))?);
+        let (name, ty) = (format!("a{}", acc.0), type_name(a.dtype));
+        self.line(&format!("threadgroup {ty} part{}[{n}];", acc.0));
+        self.line(&format!(
+            "if (simd_at < {n} && lane_at == 0) part{}[simd_at] = {name};",
+            acc.0
+        ));
+        self.line("threadgroup_barrier(mem_flags::mem_threadgroup);");
+        self.line(&format!(
+            "{name} = lane_at < {n} ? part{}[lane_at] : {start};",
+            acc.0
+        ));
+        self.combine(acc);
+        Ok(())
     }
 
     /// Vereinigt die Teilergebnisse der Spuren zu einem Wert, den danach alle haben. Ein Baum der

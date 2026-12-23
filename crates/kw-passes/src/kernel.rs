@@ -58,8 +58,13 @@ struct Frame {
 struct Over {
     axis: usize,
     n: i64,
-    /// Diese Spur nimmt nur jedes `LANES`-te Element.
-    lane: Option<VarId>,
+}
+
+/// Anteil eines Threads an einer Achse: die Elemente `own`, `own + step`, `own + 2*step`, ...
+#[derive(Clone)]
+struct Share {
+    own: Ix,
+    step: i64,
 }
 
 /// Sequenzieller Kernel und was er ueber die Schleifen verraet.
@@ -84,6 +89,8 @@ pub struct Builder<'a> {
     product: Option<(NodeId, Vec<Ix>, ValId)>,
     reductions: Vec<BTreeSet<VarId>>,
     unroll: i64,
+    /// SIMD-Gruppen je Reduktion ausserhalb jeder Simd-Schleife, sonst 1.
+    split: i64,
 }
 
 impl<'a> Builder<'a> {
@@ -99,6 +106,7 @@ impl<'a> Builder<'a> {
             product: None,
             reductions: Vec::new(),
             unroll: 1,
+            split: 1,
         }
     }
 
@@ -139,6 +147,9 @@ impl<'a> Builder<'a> {
             && s.lanes
                 .unwrap_or_else(|| reduces_along_memory(&naive.lowered.kernel, &outer_vars));
         let total: i64 = outer.iter().map(|&a| dims[a] as i64).product();
+        if s.split > 1 && !naive.reductions.is_empty() {
+            return self.phased(root, &dims, &outer, &inner, s.split);
+        }
         if total == 1 && !self.lanes {
             return Ok(naive.lowered.clone());
         }
@@ -166,7 +177,7 @@ impl<'a> Builder<'a> {
                 return b.nest(&inner, &dims, &mut at, &mut axes, &mut store);
             };
             b.nest(rest, &dims, &mut at, &mut axes, &mut |b, at| {
-                b.across_lanes(dims[last] as i64, |b, i| {
+                b.across_lanes(dims[last] as i64, None, |b, i| {
                     let mut at = at.to_vec();
                     at[last] = i;
                     b.store(root, &at)
@@ -187,6 +198,60 @@ impl<'a> Builder<'a> {
             }
         }
         self.k.body = body;
+        Ok(self.finish())
+    }
+
+    /// Je Gruppe ein Element von `outer`. Jede Reduktion darin ist eine Phase, in der `split`
+    /// SIMD-Gruppen je einen Teil rechnen; eine letzte verteilt die Elemente von `inner`.
+    fn phased(
+        mut self,
+        root: Root,
+        dims: &[u64],
+        outer: &[usize],
+        inner: &[usize],
+        split: i64,
+    ) -> Res<Lowered> {
+        self.lanes = true;
+        self.split = split.min(LANES);
+        let outer_dims: Vec<u64> = outer.iter().map(|&a| dims[a]).collect();
+        let total: i64 = outer_dims.iter().map(|&d| d as i64).product();
+        let group = self.var(total, 0);
+        let mut at = vec![Ix::constant(0); dims.len()];
+        let index = unravel(&Ix::var(group), &outer_dims, &self.k);
+        for (&a, i) in outer.iter().zip(index) {
+            at[a] = i;
+        }
+        let body = self.scoped(false, |b| {
+            let Some((&last, rest)) = inner.split_last() else {
+                return b.store(root, &at);
+            };
+            let n = dims[last] as i64;
+            let count = b.split.min((n + LANES - 1) / LANES);
+            let simd = b.inner_var(count);
+            let body = b.scoped(false, |b| {
+                let mut axes = vec![None; dims.len()];
+                b.nest(rest, dims, &mut at, &mut axes, &mut |b, at| {
+                    b.across_lanes(n, Some((simd, count)), |b, i| {
+                        let mut at = at.to_vec();
+                        at[last] = i;
+                        b.store(root, &at)
+                    })
+                })
+            })?;
+            b.push(Stmt::Loop {
+                var: simd,
+                exec: Exec::Simd,
+                carries: Vec::new(),
+                body,
+            });
+            Ok(())
+        })?;
+        self.k.body = vec![Stmt::Loop {
+            var: group,
+            exec: Exec::Group(0),
+            carries: Vec::new(),
+            body,
+        }];
         Ok(self.finish())
     }
 
@@ -560,19 +625,21 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// Verteilt 0..n auf die Spuren: Spur l nimmt l, l + 32, ...
-    fn across_lanes(&mut self, n: i64, f: impl FnOnce(&mut Self, Ix) -> Res<()>) -> Res<()> {
+    /// Verteilt 0..n auf die Spuren, mit `simds` = (Variable, Anzahl) zugleich auf SIMD-Gruppen.
+    fn across_lanes(
+        &mut self,
+        n: i64,
+        simds: Option<(VarId, i64)>,
+        f: impl FnOnce(&mut Self, Ix) -> Res<()>,
+    ) -> Res<()> {
         let lane = self.inner_var(n.min(LANES));
+        let share = self.share(lane, simds);
         let body = self.scoped(true, |b| {
-            if n <= LANES {
-                return f(b, Ix::var(lane));
+            if n <= share.step {
+                return b.element(n, Some(&share), &Ix::constant(0), f);
             }
-            let var = b.inner_var((n + LANES - 1) / LANES);
-            let axis = 0;
-            let lane = Some(lane);
-            let body = b.scoped(false, |b| {
-                b.element(Over { axis, n, lane }, &Ix::var(var), f)
-            })?;
+            let var = b.inner_var((n + share.step - 1) / share.step);
+            let body = b.scoped(false, |b| b.element(n, Some(&share), &Ix::var(var), f))?;
             b.push(Stmt::Loop {
                 var,
                 exec: Exec::Seq,
@@ -588,6 +655,21 @@ impl<'a> Builder<'a> {
             body,
         });
         Ok(())
+    }
+
+    /// Anteil der Spur `lane`, mit `simds` innerhalb der SIMD-Gruppe dieser Variablen.
+    fn share(&self, lane: VarId, simds: Option<(VarId, i64)>) -> Share {
+        match simds {
+            // Eine Variable mit nur einem Wert stoert den Beweis, dass Stores disjunkt sind.
+            None | Some((_, 1)) => Share {
+                own: Ix::var(lane),
+                step: LANES,
+            },
+            Some((simd, count)) => Share {
+                own: Ix::sum([(&Ix::var(simd), LANES), (&Ix::var(lane), 1)], 0, &self.k),
+                step: count * LANES,
+            },
+        }
     }
 
     fn push(&mut self, s: Stmt) {
@@ -824,8 +906,7 @@ impl<'a> Builder<'a> {
         for (axis, &d) in ty.shape.dims().iter().enumerate() {
             let reduced = axes.iter().any(|&a| usize::from(a) == axis);
             if reduced && d != 1 {
-                let (n, lane) = (int(d)?, None);
-                over.push(Over { axis, n, lane });
+                over.push(Over { axis, n: int(d)? });
             }
             let kept = if reduced { None } else { kept.next() };
             full.push(kept.cloned().unwrap_or_default());
@@ -853,10 +934,12 @@ impl<'a> Builder<'a> {
         let level = at.iter().map(|e| self.level(e)).max().unwrap_or(0);
         self.record(at, level);
         let deeper = self.frames.split_off(level + 1);
-        let v = if self.lanes && !self.frames.iter().any(|f| f.lane) {
-            self.fold_lanes(acc, &over, x, at)
+        let v = if self.split > 1 && self.frames.len() == 1 {
+            self.fold_simds(acc, &over, x, at)
+        } else if self.lanes && !self.frames.iter().any(|f| f.lane) {
+            self.fold_lanes(acc, &over, x, at, None)
         } else {
-            self.fold(acc, &over, x, at)
+            self.fold(acc, &over, None, x, at)
         }?;
         self.frames.extend(deeper);
         Ok(v)
@@ -890,43 +973,67 @@ impl<'a> Builder<'a> {
         self.def(Val::Cast(d, v))
     }
 
-    /// Jede Spur reduziert ihren Teil der letzten Achse, danach werden die Spuren vereinigt.
-    fn fold_lanes(&mut self, acc: Acc, over: &[Over], x: NodeId, at: &[Ix]) -> Res<ValId> {
-        let Some((last, rest)) = over.split_last() else {
-            return self.fold(acc, over, x, at);
-        };
-        self.accumulate(acc, last.n.min(LANES), Exec::Lane, |b, to, lane| {
-            let val = if last.n <= LANES {
-                let mut at = at.to_vec();
-                at[last.axis] = Ix::var(lane);
-                b.fold(acc, rest, x, &at)?
-            } else {
-                let mine = Over {
-                    lane: Some(lane),
-                    ..*last
-                };
-                b.fold(acc, &[rest, &[mine]].concat(), x, at)?
-            };
+    /// Eine Phase: jede SIMD-Gruppe reduziert ihren Teil der letzten Achse.
+    fn fold_simds(&mut self, acc: Acc, over: &[Over], x: NodeId, at: &[Ix]) -> Res<ValId> {
+        let n = over.last().map_or(1, |o| o.n);
+        let count = self.split.min((n + LANES - 1) / LANES);
+        self.accumulate(acc, count, Exec::Simd, |b, to, simd| {
+            let val = b.fold_lanes(acc, over, x, at, Some((simd, count)))?;
             b.push(Stmt::Accumulate { acc: to, val });
             Ok(())
         })
     }
 
-    /// Reduziert `x` ueber die Achsen `over`, je Schleife mit eigenem Akkumulator.
-    fn fold(&mut self, acc: Acc, over: &[Over], x: NodeId, at: &[Ix]) -> Res<ValId> {
+    /// Jede Spur reduziert ihren Teil der letzten Achse, danach werden die Spuren vereinigt.
+    fn fold_lanes(
+        &mut self,
+        acc: Acc,
+        over: &[Over],
+        x: NodeId,
+        at: &[Ix],
+        simds: Option<(VarId, i64)>,
+    ) -> Res<ValId> {
+        let Some((last, rest)) = over.split_last() else {
+            return self.fold(acc, over, None, x, at);
+        };
+        self.accumulate(acc, last.n.min(LANES), Exec::Lane, |b, to, lane| {
+            let share = b.share(lane, simds);
+            if last.n <= share.step {
+                return b.element(last.n, Some(&share), &Ix::constant(0), |b, i| {
+                    let mut at = at.to_vec();
+                    at[last.axis] = i;
+                    let val = b.fold(acc, rest, None, x, &at)?;
+                    b.push(Stmt::Accumulate { acc: to, val });
+                    Ok(())
+                });
+            }
+            let val = b.fold(acc, over, Some(&share), x, at)?;
+            b.push(Stmt::Accumulate { acc: to, val });
+            Ok(())
+        })
+    }
+
+    /// Reduziert `x` ueber die Achsen `over`, je Schleife mit eigenem Akkumulator; von der letzten
+    /// Achse nur den Anteil `share`.
+    fn fold(
+        &mut self,
+        acc: Acc,
+        over: &[Over],
+        share: Option<&Share>,
+        x: NodeId,
+        at: &[Ix],
+    ) -> Res<ValId> {
         let Some((&first, rest)) = over.split_first() else {
             let v = self.emit(x, at)?;
             return self.cast(acc.dtype, v);
         };
-        let count = match first.lane {
-            Some(_) => (first.n + LANES - 1) / LANES,
-            None => first.n,
-        };
+        let mine = share.filter(|_| rest.is_empty());
+        let count = mine.map_or(first.n, |s| (first.n + s.step - 1) / s.step);
         let one = |b: &mut Self, to: AccId, position: &Ix| {
-            b.element(first, position, |b, i| {
+            b.element(first.n, mine, position, |b, i| {
                 let mut at = at.to_vec();
                 at[first.axis] = i;
-                let val = b.fold(acc, rest, x, &at)?;
+                let val = b.fold(acc, rest, share, x, &at)?;
                 b.push(Stmt::Accumulate { acc: to, val });
                 Ok(())
             })
@@ -951,21 +1058,22 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// Bindet das Element an `position` der Achse, falls es existiert.
+    /// Bindet das Element an `position` des Anteils an einer Achse 0..n, falls es existiert.
     fn element(
         &mut self,
-        o: Over,
+        n: i64,
+        share: Option<&Share>,
         position: &Ix,
         f: impl FnOnce(&mut Self, Ix) -> Res<()>,
     ) -> Res<()> {
-        let ix = match o.lane {
-            Some(l) => Ix::sum([(position, LANES), (&Ix::var(l), 1)], 0, &self.k),
+        let ix = match share {
+            Some(s) => Ix::sum([(position, s.step), (&s.own, 1)], 0, &self.k),
             None => position.clone(),
         };
-        if ix.range(&self.k).within(o.n) {
+        if ix.range(&self.k).within(n) {
             return f(self, ix);
         }
-        let var = self.inner_var(o.n);
+        let var = self.inner_var(n);
         let body = self.scoped(false, |b| f(b, Ix::var(var)))?;
         self.push(Stmt::Let { var, ix, body });
         Ok(())

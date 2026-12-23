@@ -3,12 +3,14 @@ use kw_cli::check::Stats;
 use kw_cli::edges::{Edge, edges};
 use kw_cli::fuzz::{Config, Failure, Verdict, judge, run};
 use kw_cli::generate::generate;
+use kw_cli::model::Model;
 use kw_cli::mutate::MUTANTS;
 use kw_cli::subject::{Against, Lowering, Recorded};
 use kw_codegen::msl;
 use kw_interp::Platform;
-use kw_ir::{Graph, Op, format_scalar, parse, verify};
+use kw_ir::{Op, format_scalar};
 use kw_passes::{Options, lower_fixed};
+use kw_search::Limits;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -22,6 +24,7 @@ kw judge   FALL AUSGABEN               fremde Ausgaben (data-Zeilen) gegen einen
                                        --against waehlt nur die Schranken: torch oder metal
 kw show    SEED                        Fall zu einem Seed ausgeben
 kw profile SEED|DATEI                  GPU-Zeit je Kernelstart, gemessen und geschaetzt
+kw search  DATEI...                    besten Plan je Kernel dieser Modelle suchen (bench/graphs)
 kw kernels SEED|DATEI                  abgesenkte Kernel und ihren Metal-Quelltext ausgeben
 Optionen:
   --against torch|loops|metal          Gegenseite: PyTorch auf der CPU (Standard), die abgesenkte
@@ -30,7 +33,8 @@ Optionen:
                                        reuse oder all
   --plans fixed|random                 Plan je Kernel: festes Regelwerk (Standard) oder zufaellig
                                        aus dem Suchraum
-  --fixed N,A..B,...                   fuer profile und kernels: Eingaben, die gleich bleiben
+  --fixed N,A..B,...                   fuer profile und kernels: Eingaben, die gleich bleiben; sonst
+                                       gilt die Zeile `# fest` der Datei
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
 /// Hoechstanteil unentscheidbarer Elemente je Lauf (DECISIONS.md, D8).
@@ -119,14 +123,17 @@ fn command(args: &[String]) -> Result<bool, String> {
         }
         #[cfg(target_os = "macos")]
         ("profile", [what]) => {
-            print!(
-                "{}",
-                kw_cli::profile::profile(&graph(what)?, &fixed, options)?
-            );
+            let m = model(what, &fixed)?;
+            print!("{}", kw_cli::profile::profile(&m.graph, &m.fixed, options)?);
+            Ok(true)
+        }
+        #[cfg(target_os = "macos")]
+        ("search", files) if !files.is_empty() => {
+            kw_cli::tune::search(files, Limits::default())?;
             Ok(true)
         }
         ("kernels", [what]) => {
-            let graph = graph(what)?;
+            let Model { graph, fixed } = model(what, &fixed)?;
             let p = lower_fixed(&graph, &fixed, options).map_err(|e| e.to_string())?;
             print!("{graph}");
             for (i, b) in p.buffers.iter().enumerate() {
@@ -172,17 +179,20 @@ fn load(file: &str) -> Result<Case, String> {
     Case::from_text(&text).map_err(|e| format!("{file}: {e}"))
 }
 
-/// Graph zu einem Seed oder aus einer Datei; die Eingabewerte duerfen dort fehlen.
-fn graph(what: &str) -> Result<Graph, String> {
-    if let Ok(seed) = what.parse() {
-        return Ok(generate(seed)?.graph);
+/// Graph zu einem Seed oder aus einer Datei. Welche Eingaben gleich bleiben, sagt die Datei, falls
+/// `fixed` leer ist.
+fn model(what: &str, fixed: &[usize]) -> Result<Model, String> {
+    let mut m = match what.parse() {
+        Ok(seed) => Model {
+            graph: generate(seed)?.graph,
+            fixed: Vec::new(),
+        },
+        Err(_) => Model::read(what)?,
+    };
+    if !fixed.is_empty() {
+        m.fixed = fixed.to_vec();
     }
-    let file = what;
-    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    let lines = text.lines().filter(|l| !l.starts_with("data "));
-    let graph = parse(&lines.collect::<Vec<_>>().join("\n")).map_err(|e| format!("{file}: {e}"))?;
-    verify(&graph).map_err(|e| format!("{file}: {e}"))?;
-    Ok(graph)
+    Ok(m)
 }
 
 fn describe(v: &Verdict) -> String {

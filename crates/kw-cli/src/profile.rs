@@ -1,36 +1,12 @@
 //! GPU-Zeit je Kernelstart.
 
-use kw_interp::Tensor;
-use kw_ir::{DType, FloatFormat, Graph, Scalar, Ty};
+use kw_ir::{Graph, Ty};
 use kw_passes::{Options, estimate, lower_fixed};
 use kw_runtime::{Backend, Call, Executable, Metal};
-use kw_search::{Stopwatch, median};
+use kw_search::{Stopwatch, index_limit, median, values};
 use std::fmt::Write;
 
 const ROUNDS: usize = 9;
-
-/// Feste Pseudozufallswerte; Ganzzahlen klein, damit sie als Indizes taugen.
-fn values(ty: &Ty) -> Result<Tensor, String> {
-    let mut x = 1u64;
-    let mut next = || {
-        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        x >> 40
-    };
-    let value = |_| {
-        let r = next();
-        let x = r as f64 / f64::from(1 << 23) - 1.0;
-        match ty.dtype {
-            DType::Bool => Scalar::Bool(r & 1 == 1),
-            DType::I32 => Scalar::I32((r % 1000) as i32),
-            DType::I64 => Scalar::I64((r % 1000) as i64),
-            DType::F32 => Scalar::f32(x as f32),
-            DType::F16 => Scalar::F16(FloatFormat::F16.narrow(x) as u16),
-            DType::BF16 => Scalar::BF16(FloatFormat::BF16.narrow(x) as u16),
-        }
-    };
-    let data = (0..ty.shape.numel()).map(value).collect();
-    Tensor::new(ty.clone(), data).map_err(|e| e.to_string())
-}
 
 /// `fixed`: Eingaben, die zwischen zwei Laeufen gleich bleiben.
 pub fn profile(g: &Graph, fixed: &[usize], options: Options) -> Result<String, String> {
@@ -45,7 +21,7 @@ pub fn profile(g: &Graph, fixed: &[usize], options: Options) -> Result<String, S
     let mut inputs = Vec::new();
     for t in &p.inputs {
         let mut b = alloc(t)?;
-        let data = values(t)?.to_bytes();
+        let data = values(t, index_limit(g));
         device.upload(&mut b, &data).map_err(|e| e.to_string())?;
         inputs.push(b);
     }

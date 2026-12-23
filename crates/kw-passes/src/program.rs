@@ -165,7 +165,7 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
 /// bleiben oder er die vorbereitenden Starts wiederholt.
 pub fn lower_fixed(g: &Graph, fixed: &[usize], options: Options) -> Result<Program, LowerError> {
     let schedule = options.schedule();
-    lower_planned(g, fixed, options, &mut |_| schedule.clone())
+    lower_planned(g, fixed, options, &mut |_| schedule.clone()).map(|(p, _)| p)
 }
 
 /// Wer einen eigenen Puffer bekommt.
@@ -183,13 +183,14 @@ pub(crate) enum Fusion {
 pub type Planner<'a> = &'a mut dyn FnMut(&Problem) -> Schedule;
 
 /// Wie `lower_fixed`, aber `planner` bestimmt den Plan je Kernel. Was einen Kernel bildet, haengt davon
-/// nicht ab: die Fusion rechnet immer mit dem festen Plan.
+/// nicht ab: die Fusion rechnet immer mit dem festen Plan. Liefert dazu je Start die Aufgabe seines
+/// Kernels.
 pub fn lower_planned(
     g: &Graph,
     fixed: &[usize],
     options: Options,
     planner: Planner,
-) -> Result<Program, LowerError> {
+) -> Result<(Program, Vec<Problem>), LowerError> {
     let fixed = if options.prepare { fixed } else { &[] };
     let laid = if options.layout {
         layout(g)?
@@ -213,7 +214,7 @@ pub(crate) fn lower_laid(
     options: Options,
     fusion: Fusion,
     planner: Planner,
-) -> Result<Program, LowerError> {
+) -> Result<(Program, Vec<Problem>), LowerError> {
     let Decomposed {
         graph,
         inline,
@@ -310,15 +311,16 @@ pub(crate) fn lower_laid(
         launches.push(l.launch(root, b, &mut wanted)?);
     }
     launches.reverse();
-    l.p.launches = launches;
     if options.prepare {
-        prepare(&mut l.p);
+        launches = prepare(&mut l.p, launches);
     }
+    let (launches, problems) = launches.into_iter().unzip();
+    l.p.launches = launches;
     plan(&mut l.p, options.reuse);
     if cfg!(debug_assertions) {
         verify_program(&l.p).map_err(LowerError::Program)?;
     }
-    Ok(l.p)
+    Ok((l.p, problems))
 }
 
 struct Lowering<'a, 'p> {
@@ -371,13 +373,14 @@ impl Lowering<'_, '_> {
         self.p.buffers.len() - 1
     }
 
-    /// Start, der `root` nach Puffer `to` schreibt. Gelesene Knoten kommen nach `wanted`.
+    /// Start, der `root` nach Puffer `to` schreibt, und seine Aufgabe. Gelesene Knoten kommen nach
+    /// `wanted`.
     fn launch(
         &mut self,
         root: Root,
         to: usize,
         wanted: &mut BTreeSet<NodeId>,
-    ) -> Result<Launch, LowerError> {
+    ) -> Result<(Launch, Problem), LowerError> {
         let problem = self.problem(root)?;
         let schedule = (self.planner)(&problem);
         let lowered = self.region.kernel(root, &schedule)?;
@@ -411,21 +414,21 @@ impl Lowering<'_, '_> {
         if kernel == next {
             self.p.kernels.push(k);
         }
-        Ok(Launch { kernel, args })
+        Ok((Launch { kernel, args }, problem))
     }
 }
 
 /// Zieht alle Starts nach vorn, die nur feste Eingaben und einander lesen und keine Ausgabe schreiben.
-fn prepare(p: &mut Program) {
+fn prepare<T>(p: &mut Program, launches: Vec<(Launch, T)>) -> Vec<(Launch, T)> {
     let mut known: Vec<bool> = p
         .buffers
         .iter()
         .map(|b| matches!(b.slot, Slot::Input(i) if p.fixed.contains(&i)))
         .collect();
     let (mut once, mut always) = (Vec::new(), Vec::new());
-    for l in std::mem::take(&mut p.launches) {
-        let mems = &p.kernels[l.kernel].mems;
-        let args = || mems.iter().zip(&l.args);
+    for l in launches {
+        let mems = &p.kernels[l.0.kernel].mems;
+        let args = || mems.iter().zip(&l.0.args);
         let stays = args().all(|(m, &b)| {
             if m.writable {
                 matches!(p.buffers[b].slot, Slot::Temp { .. })
@@ -443,8 +446,8 @@ fn prepare(p: &mut Program) {
         }
     }
     p.prepared = once.len();
-    p.launches = once;
-    p.launches.extend(always);
+    once.extend(always);
+    once
 }
 
 /// Knoten, die von mindestens einer der Eingaben `fixed` und von keiner anderen abhaengen.

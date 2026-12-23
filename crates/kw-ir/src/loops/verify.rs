@@ -189,7 +189,7 @@ impl<'a> Checker<'a> {
             } => {
                 self.bind(*var)?;
                 self.placement(*var, *exec, alone)?;
-                let opened = self.open(*exec, carries)?;
+                let opened = self.open(*exec, self.k.vars[var.index()], carries)?;
                 let looped = Some((*exec, carries.as_slice()));
                 self.scope.push(Scope { var: *var, looped });
                 self.body(body)?;
@@ -348,8 +348,9 @@ impl<'a> Checker<'a> {
         if axis > 2 {
             return fail("Achse groesser als 2");
         }
-        // Barrieren zwischen Thread-Phasen gibt es noch nicht.
-        if !alone {
+        // Mehrere Simd-Schleifen im Rumpf einer Gruppe sind Phasen mit Barrieren dazwischen. Was
+        // daneben steht, rechnet jeder Thread; ein Store dort laeuft nur einmal.
+        if !alone && exec != Exec::Simd {
             return fail("parallele Schleife muss allein in ihrem Rumpf stehen");
         }
         for outer in &self.scope {
@@ -372,8 +373,8 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Oeffnet die Akkumulatoren, fuer die dies die aeusserste tragende Schleife ist.
-    fn open(&mut self, exec: Exec, carries: &[AccId]) -> Res<Vec<AccId>> {
+    /// Oeffnet die Akkumulatoren, fuer die dies die aeusserste tragende Schleife ist; `n`: ihr Bereich.
+    fn open(&mut self, exec: Exec, n: i64, carries: &[AccId]) -> Res<Vec<AccId>> {
         let mut opened = Vec::new();
         for &acc in carries {
             let fail = |reason| Err(KernelError::Carry { acc, reason });
@@ -381,8 +382,11 @@ impl<'a> Checker<'a> {
                 .accs
                 .get(acc.index())
                 .ok_or(KernelError::Unknown("a", acc.0))?;
-            if !matches!(exec, Exec::Seq | Exec::Unroll | Exec::Lane) {
-                return fail("Reduktion nur ueber sequenzielle und Lane-Schleifen");
+            if matches!(exec, Exec::Group(_) | Exec::Thread(_)) {
+                return fail("Reduktion nur ueber sequenzielle, Lane- und Simd-Schleifen");
+            }
+            if exec == Exec::Simd && n > LANES {
+                return fail("mehr SIMD-Gruppen, als Spuren sie vereinigen koennen");
             }
             if opened.contains(&acc) {
                 return fail("doppelt genannt");

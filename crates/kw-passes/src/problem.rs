@@ -5,7 +5,7 @@ use crate::decompose::decompose;
 use crate::layout::Laid;
 use crate::program::{Fusion, LowerError, Options, lower_laid};
 use crate::schedule::Schedule;
-use kw_ir::loops::Program;
+use kw_ir::loops::{Program, Slot, verify_program};
 use kw_ir::{Graph, Op, ParseError, parse, verify};
 use std::collections::HashSet;
 use std::fmt;
@@ -75,7 +75,35 @@ impl Problem {
             fuse: true,
             ..Options::NONE
         };
-        lower_laid(&laid, &[], options, Fusion::All, &mut |_| s.clone())
+        lower_laid(&laid, &[], options, Fusion::All, &mut |_| s.clone()).map(|(p, _)| p)
+    }
+
+    /// Programm nur aus dem Kernel mit dem Plan `s`. Mit `margin` schreibt er in die Ausgabe selbst;
+    /// deren Rand muss der Aufrufer fuellen.
+    pub fn alone(&self, s: &Schedule) -> Result<Program, LowerError> {
+        let mut p = self.lower(s)?;
+        if !self.margin {
+            return Ok(p);
+        }
+        // Zwei Starts: Kernel in den Zwischenpuffer, Kopie in die Ausgabe.
+        p.launches.truncate(1);
+        let launch = &mut p.launches[0];
+        p.kernels = vec![p.kernels[launch.kernel].clone()];
+        launch.kernel = 0;
+        let copy = p.buffers.iter().position(|b| b.slot == Slot::Output(0));
+        if let Some(copy) = copy {
+            p.buffers.remove(copy);
+            for a in &mut launch.args {
+                *a -= usize::from(*a > copy);
+            }
+        }
+        for b in &mut p.buffers {
+            if matches!(b.slot, Slot::Temp { .. }) {
+                (b.slot, b.fill) = (Slot::Output(0), None);
+            }
+        }
+        verify_program(&p).map_err(LowerError::Program)?;
+        Ok(p)
     }
 
     /// Achsenlaengen, ueber die der Kernel laeuft. Bei Matmul und Conv ohne weitere Rechnung danach sind

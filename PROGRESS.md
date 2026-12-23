@@ -11,6 +11,6 @@
 2. CI (`.github/workflows/ci.yml`) ist geschrieben, aber nie gelaufen: kein Push.
 3. ResNet-18 schlägt Eager noch nicht. Dort liegt die Zeit in 3x3-Faltungen mit 7x7 und 14x14 Bildpunkten.
 
-**Nächster Schritt:** D: Suchraum und Beam Search stehen und sind gefuzzt. Es fehlen lokaler Speicher (`teilen`), Messstand je Aufgabe, Messdatenbank, Korpus mit mindestens 50 Kerneln, Gate.
+**Nächster Schritt:** D: Suchraum und Beam Search stehen und sind gefuzzt. Messplatz je Aufgabe (`kw search`) läuft. Es fehlen Messdatenbank, Differenztest je Fund, Korpus mit mindestens 50 Kerneln, Gate.
 
 **Hinweis:** Lange Downloads von PyPI werden auf diesem Rechner nach rund 12 MB je Verbindung langsam. Große Wheels in 10-MB-Bereichen laden und den SHA-256 prüfen.

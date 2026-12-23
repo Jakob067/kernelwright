@@ -36,6 +36,7 @@ part mutanten $kw mutants --against metal --seeds "0..$seeds" --jobs 4
 part torch.compile $torch Gpu
 part speicherleck .venv/bin/python tests/test_leak.py
 part validierung-graphen validated graphs 400 2
+part validierung-suchraum validated $kw fuzz --against metal --plans random --seeds 0..400 --jobs 2
 # Ohne die beiden Vergleiche mit Eager: dessen eigener var-Kernel verstoesst gegen die Validierung.
 part validierung-torch validated $torch Gpu -k table_entry -k strides -k order -k survives -k threads -k mutated -k empty -k shape
 

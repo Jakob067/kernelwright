@@ -32,6 +32,7 @@ target/release/kw fuzz --seeds 10000..310000 --jobs 10   # breiter Lauf auf ande
 target/release/kw fuzz --against metal --plans random    # zufaellige Plaene aus dem Suchraum, auch mit --against loops
 target/release/kw show SEED                      # Zufallsfall ausgeben; `kw` allein zeigt alle Befehle
 target/release/kw profile SEED|DATEI             # GPU-Zeit je Kernelstart gegen das Kostenmodell; --fixed N,A..B, --skip PASS
+target/release/kw search bench/graphs/gpt2.txt    # besten Plan je Kernel eines Modells suchen
 target/release/kw kernels SEED|DATEI             # Schleifen-IR und Metal-Quelltext eines Falls
 target/release/kw replay --against metal DATEI   # Fall auf der GPU; --against loops ohne GPU
 uv pip install --python .venv/bin/python -r bench/probes/requirements.txt   # zusaetzlich fuer capture.py

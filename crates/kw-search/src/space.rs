@@ -39,6 +39,8 @@ pub enum Step {
     Block(Vec<(u8, i64)>),
     /// Reduktionen ueber die Spuren einer SIMD-Gruppe.
     Lanes(bool),
+    /// Reduktionen auf so viele SIMD-Gruppen verteilen.
+    Split(i64),
     /// So viele Kopien der innersten Reduktionsschleifen ausschreiben.
     Unroll(i64),
 }
@@ -55,6 +57,7 @@ impl fmt::Display for Step {
                 write!(f, "block {}", each.join(","))
             }
             Self::Lanes(on) => write!(f, "spuren {}", if *on { "an" } else { "aus" }),
+            Self::Split(n) => write!(f, "teilen {n}"),
             Self::Unroll(n) => write!(f, "ausrollen {n}"),
         }
     }
@@ -85,6 +88,7 @@ impl FromStr for Step {
             }
             ("spuren", "an") => Self::Lanes(true),
             ("spuren", "aus") => Self::Lanes(false),
+            ("teilen", n) => Self::Split(number(n)?),
             ("ausrollen", n) => Self::Unroll(number(n)?),
             _ => return Err(bad()),
         })
@@ -103,6 +107,7 @@ impl Step {
             }
             Self::Block(b) => s.block.clone_from(b),
             Self::Lanes(on) => s.lanes = Some(*on),
+            Self::Split(n) => s.split = *n,
             Self::Unroll(n) => s.unroll = *n,
         }
     }
@@ -144,6 +149,20 @@ pub fn steps(p: &Problem, s: &Schedule, k: &Kernel) -> Vec<Step> {
     if !s.tiles {
         out.push(Step::Tile([16, 16]));
     }
+    if !k.accs.is_empty() {
+        let widths = [1, 2, 4, 8, 16, 32].into_iter();
+        out.extend(widths.filter(|&n| n != s.split).map(Step::Split));
+    }
+    let copies = [1, 4, 16, 64];
+    out.extend(
+        copies
+            .into_iter()
+            .filter(|&n| n != s.unroll)
+            .map(Step::Unroll),
+    );
+    if s.split > 1 {
+        return out;
+    }
     for n in [s.threads * 2, s.threads / 2] {
         if s.block.is_empty() && (LANES..=MAX_THREADS).contains(&n) {
             out.push(Step::Threads(n));
@@ -152,13 +171,6 @@ pub fn steps(p: &Problem, s: &Schedule, k: &Kernel) -> Vec<Step> {
     let on = k.uses_simd();
     out.push(Step::Lanes(!on));
     out.extend(blocks(p, s, on).into_iter().map(Step::Block));
-    let copies = [1, 4, 16, 64];
-    out.extend(
-        copies
-            .into_iter()
-            .filter(|&n| n != s.unroll)
-            .map(Step::Unroll),
-    );
     out
 }
 
@@ -259,6 +271,7 @@ mod tests {
             "spuren an",
             "spuren aus",
             "ausrollen 16",
+            "teilen 8",
         ] {
             assert_eq!(text.parse::<Step>().unwrap().to_string(), text);
         }

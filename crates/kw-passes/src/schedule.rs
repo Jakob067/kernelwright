@@ -19,6 +19,9 @@ pub struct Schedule {
     /// Reduktionen auf die Spuren einer SIMD-Gruppe verteilen. `None`: wenn die reduzierte Achse
     /// die im Speicher zusammenhaengende ist.
     pub lanes: Option<bool>,
+    /// Reduktionen auf so viele SIMD-Gruppen verteilen. Mehr als 1: jede Gruppe rechnet genau ein
+    /// Element der parallelen Achsen; `threads`, `block` und `lanes` gelten dann nicht.
+    pub split: i64,
     /// Die innersten Reduktionsschleifen ausschreiben, solange das hoechstens so viele Kopien gibt.
     pub unroll: i64,
 }
@@ -33,6 +36,7 @@ impl Default for Schedule {
             threads: 256,
             block: Vec::new(),
             lanes: None,
+            split: 1,
             unroll: 1,
         }
     }

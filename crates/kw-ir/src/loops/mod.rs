@@ -245,7 +245,10 @@ impl Kernel {
                         match exec {
                             Exec::Group(a) => g.groups[usize::from(*a)] = n,
                             Exec::Thread(a) => g.threads[usize::from(*a)] = n,
-                            Exec::Simd => g.threads[0] = n * LANES.unsigned_abs(),
+                            // Phasen duerfen verschieden breit sein.
+                            Exec::Simd => {
+                                g.threads[0] = g.threads[0].max(n * LANES.unsigned_abs());
+                            }
                             Exec::Lane | Exec::Seq | Exec::Unroll => {}
                         }
                         walk(k, body, g);

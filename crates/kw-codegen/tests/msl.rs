@@ -210,3 +210,50 @@ fn limits_are_typed_errors() {
              %0 = load m0[i0] : i64\n%1 = load m0[clamp(%0*3, 4)] : i64\nm1[i0] <- %1\n}\n}";
     assert!(matches!(emit(k), Err(CodegenError::IndexOverflow(_))));
 }
+
+#[test]
+fn phases_exchange_partial_results_behind_a_barrier() {
+    let text = "\
+kernel {
+  m0 = buffer f32[384]
+  m1 = buffer mut f32[180]
+  m2 = buffer mut f32[3]
+  a0 = reduce.sum f32
+  for i0 in 0..3 group.0 {
+    for i1 in 0..4 simd carries a0 {
+      for i2 in 0..32 lane carries a0 {
+        %0 = load m0[i0*128 + i1*32 + i2] : f32
+        a0 <- %0
+      }
+    }
+    %1 = read a0 : f32
+    m2[i0] <- %1
+    for i3 in 0..2 simd {
+      for i4 in 0..30 lane {
+        m1[i0*60 + i3*30 + i4] <- %1
+      }
+    }
+  }
+}
+";
+    let source = emit(text).unwrap();
+    let order = [
+        // Erst die Spuren jeder SIMD-Gruppe, dann die Gruppen.
+        "simd_shuffle_xor(a0, ushort(1))",
+        "threadgroup float part0[4];",
+        "if (simd_at < 4 && lane_at == 0) part0[simd_at] = a0;",
+        "threadgroup_barrier(mem_flags::mem_threadgroup);",
+        "a0 = lane_at < 4 ? part0[lane_at] : as_type<float>(0x0u)",
+        "simd_shuffle_xor(a0, ushort(1))",
+        "const float v1 = a0;",
+        // Neben den Phasen schreibt genau ein Thread, und die schmale Phase laesst Gruppen aus.
+        "if (simd_at == 0 && lane_at == 0) m2[i0] = v1;",
+        "if (simd_at < 2) {",
+    ];
+    let mut rest = source.as_str();
+    for line in order {
+        let at = rest.find(line);
+        rest =
+            &rest[at.unwrap_or_else(|| panic!("'{line}' fehlt oder steht zu frueh:\n{source}"))..];
+    }
+}
