@@ -79,6 +79,7 @@ dependencies = [
  "kw-ir",
  "kw-passes",
  "kw-runtime",
+ "kw-search",
  "libc",
  "objc2",
  "pyo3",

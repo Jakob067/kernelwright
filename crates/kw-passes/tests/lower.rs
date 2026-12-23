@@ -470,6 +470,25 @@ fn lifetimes_collide(p: &Program) -> bool {
 /// Ein Tensor, den zwei Faltungen mit verschiedenem Rand und zwei andere Knoten lesen, dazu eine 1x1-
 /// und eine Gruppenfaltung. Er liegt einmal im Speicher, mit dem groessten Rand, und keine Kachel
 /// fragt den Rand ab.
+/// Fund an GPT-2: das zweite Produkt las durch die Umsortierung der Koepfe und fiel auf Schleifen zurueck.
+#[test]
+fn a_product_writes_the_order_the_next_one_reads() {
+    let g = graph(
+        "%0 = input 0 : f32[12, 128, 128]
+%1 = input 1 : f32[12, 128, 64]
+%2 = input 2 : f32[768, 768]
+%3 = matmul %0, %1 : f32[12, 128, 64]
+%4 = permute perm=[1, 0, 2] %3 : f32[128, 12, 64]
+%5 = reshape %4 : f32[128, 768]
+%6 = matmul %5, %2 : f32[128, 768]
+return %6",
+    );
+    let p = lower(&g, Options::default()).unwrap();
+    let tiled = |k: &Kernel| k.to_string().contains("tile");
+    assert_eq!(p.kernels.iter().map(tiled).collect::<Vec<_>>(), [true; 2]);
+    assert_eq!(p.launches.len(), 2);
+}
+
 #[test]
 fn convolution_inputs_are_stored_once_with_their_margin() {
     let conv = "dilation=[1, 1] groups";

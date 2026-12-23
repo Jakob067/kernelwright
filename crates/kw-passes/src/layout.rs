@@ -1,8 +1,12 @@
-//! Speicherlage fuer Faltungen, als Umbau des Graphen.
+//! Speicherlage fuer Faltungen und Matrixprodukte, als Umbau des Graphen.
 //!
 //! `matmul2d` braucht je Operand eine Achse ohne Luecken. Liegt die Eingabe einer Faltung als NHWC und
 //! das Gewicht als OHWI, sind Fensterspalte und Kanal zusammen eine solche Achse. Der Rand der Faltung
 //! steht fest im Puffer, sonst muesste jeder Zugriff ihn abfragen.
+//!
+//! Umsortierte Operanden eines Matmul duerfen in einen eigenen Puffer. Ob sich das lohnt, entscheidet
+//! die Fusion: Liegen beide Achsen auch durch die Views hindurch gleichmaessig, bleibt es beim Lesen
+//! an Ort und Stelle; sonst schreibt meist schon der Kernel davor in der neuen Reihenfolge.
 
 use kw_ir::{Composite, Graph, IrError, NodeId, Op, Scalar, Shape, ViewOp};
 use std::collections::{HashMap, HashSet};
@@ -78,6 +82,14 @@ pub fn layout(g: &Graph) -> Result<Laid, IrError> {
             Op::Composite(Composite::Conv2d { .. }) if n.ty.shape.numel() > 0 => {
                 b.convolution(g, id, &op)?
             }
+            Op::Composite(Composite::MatMul { a, b: other }) => {
+                for x in [a, other] {
+                    if reordered(&b.out, x) {
+                        b.stored.insert(x);
+                    }
+                }
+                b.out.add(op)?
+            }
             op => b.out.add(op)?,
         };
         if let Some(&m) = wanted.get(&id) {
@@ -91,6 +103,20 @@ pub fn layout(g: &Graph) -> Result<Laid, IrError> {
         graph: b.out,
         stored: b.stored,
     })
+}
+
+/// Steht vor `x` ein Permute, und braucht `x` als Puffer nicht mehr Platz als seine Quelle?
+fn reordered(g: &Graph, mut x: NodeId) -> bool {
+    let mut permuted = false;
+    while let Op::View(v, from) = &g.node(x).op {
+        match v {
+            ViewOp::Permute(_) => permuted = true,
+            ViewOp::Reshape(_) | ViewOp::Slice { .. } => {}
+            _ => return false,
+        }
+        x = *from;
+    }
+    permuted
 }
 
 struct Build {

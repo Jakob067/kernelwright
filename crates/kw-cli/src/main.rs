@@ -26,6 +26,7 @@ kw profile SEED|DATEI                  GPU-Zeit je Kernelstart, gemessen und ges
 kw search  DATEI...                    besten Plan je Kernel dieser Modelle suchen (bench/graphs);
                                        was in der Datenbank steht, wird nicht neu gesucht
 kw plans   DATEI...                    gefundene Plaene abspielen, nachmessen und pruefen (Gate D)
+kw times   DATEI                       Zeit je Kernel mit den Plaenen der Datenbank, als Tabelle
 kw learn   DATEI...                    Kostenmodell auf der Datenbank lernen und auf ungesehenen
                                        Familien und Modellen pruefen, mit Ablation; ohne GPU
 kw guided  DATEI...                    Suche mit dem Kostenmodell gegen Messsuche, Zufall und
@@ -149,6 +150,11 @@ fn command(args: &[String]) -> Result<bool, String> {
         }
         #[cfg(target_os = "macos")]
         ("plans", files) if !files.is_empty() => kw_cli::tune::plans(files, &db),
+        #[cfg(target_os = "macos")]
+        ("times", [file]) => {
+            kw_cli::tune::kernels(file, &db)?;
+            Ok(true)
+        }
         #[cfg(target_os = "macos")]
         ("guided", files) if !files.is_empty() => kw_cli::guided::gate(files, &db),
         ("learn", files) if !files.is_empty() => {

@@ -293,3 +293,22 @@ pub fn plans(files: &[String], path: &Path) -> Result<bool, String> {
     );
     Ok(ok)
 }
+
+/// Je Kernel eines Modells: Starts, Mikrosekunden mit Regelwerk und mit dem Plan der Datenbank, Schritte
+/// und Aufgabe, getrennt durch Tabulatoren, die Zeilen der Aufgabe durch `|`. Fuer Auswertungen.
+pub fn kernels(file: &str, path: &Path) -> Result<(), String> {
+    let device = Metal::new().map_err(|e| e.to_string())?;
+    let db = load(path, &platform(&device)?)?;
+    for (p, starts) in Model::read(file)?.problems()? {
+        let r = db.get(&p).ok_or("ein Kernel fehlt in der Datenbank")?;
+        let d = duel(&device, &p, &r.best).map_err(|e| format!("{e:?}\n{p}"))?;
+        println!(
+            "{starts}\t{:.3}\t{:.3}\t{}\t{}",
+            median(&d.fixed) * 1e6,
+            median(&d.found) * 1e6,
+            steps_text(&r.best),
+            p.to_string().trim_end().replace('\n', "|")
+        );
+    }
+    Ok(())
+}

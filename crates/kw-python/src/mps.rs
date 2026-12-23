@@ -3,8 +3,9 @@
 
 use crate::graph::Graph;
 use kw_ir::Ty;
-use kw_passes::{Options, lower_fixed};
+use kw_passes::{Options, Problem, lower_planned};
 use kw_runtime::{Backend, Call, Metal, RuntimeError};
+use kw_search::{Db, replay};
 use objc2::{msg_send, runtime::AnyObject};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
@@ -12,6 +13,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::PyTuple;
 use pyo3::{IntoPyObjectExt, intern};
 use std::ffi::{CStr, CString, c_void};
+use std::path::PathBuf;
 use std::ptr::NonNull;
 
 type Buffer = <Metal as Backend>::Buffer;
@@ -79,6 +81,10 @@ unsafe extern "C" {
     fn dispatch_sync_f(queue: *mut c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
 }
 
+/// Nach so vielen Kernelstarts geht der Befehlspuffer zum ersten Mal ab. Die GPU faengt dann an, waehrend
+/// die CPU den Rest einreiht; jedes weitere Abschicken kostet mehr, als es bringt (D57).
+const HEAD_START: usize = 24;
+
 /// Aufrufe, die PyTorch als Naechstes ausfuehren soll.
 struct Job<'a> {
     gpu: &'a Gpu,
@@ -91,25 +97,29 @@ struct Job<'a> {
 unsafe impl Send for Job<'_> {}
 
 impl Job<'_> {
-    /// Schreibt die Aufrufe in den offenen Befehlspuffer von PyTorch und schickt ihn ab.
+    /// Schreibt die Aufrufe in Befehlspuffer von PyTorch und schickt sie ab.
     fn submit(mut self) -> Result<(), RuntimeError> {
         extern "C" fn work(job: *mut c_void) {
             // SAFETY: `submit` uebergibt seinen `Job` und wartet; solange benutzt ihn nur `work`.
             let job = unsafe { &mut *job.cast::<Job<'_>>() };
+            let first = job.calls.len().min(HEAD_START);
+            let (head, rest) = job.calls.split_at(first);
+            let parts = [head, rest].into_iter().filter(|part| !part.is_empty());
             // SAFETY: Laeuft auf der Queue von PyTorch, wie beide Funktionen es verlangen.
             // `get_command_buffer` beendet den offenen Encoder und liefert den offenen
             // Befehlspuffer (in 2.16.0 am Maschinencode geprueft), den nur Code auf dieser Queue
             // benutzt: einen `MPSCommandBuffer`, dessen `rootCommandBuffer` der eigentliche
             // `MTLCommandBuffer` ist. Er haelt seine Puffer; Ein- und Ausgaben verwaltet PyTorch wie
             // bei eigenen Operationen, die Zwischenpuffer benutzt nur diese Queue.
-            job.done = unsafe {
+            let submit = |part: &[Call<'_, Metal>]| unsafe {
                 let commands = (job.gpu.get_command_buffer)().cast::<AnyObject>();
                 let root: *mut AnyObject = msg_send![commands, rootCommandBuffer];
                 NonNull::new(root.cast())
                     .ok_or(RuntimeError::ForeignObject)
-                    .and_then(|c| job.gpu.metal.encode(c, &job.calls))
+                    .and_then(|c| job.gpu.metal.encode(c, part))
                     .map(|()| (job.gpu.commit)())
             };
+            job.done = parts.into_iter().try_for_each(submit);
         }
         // SAFETY: Die Queue lebt so lange wie der Prozess. `dispatch_sync_f` kehrt erst nach `work`
         // zurueck, der Zeiger auf `self` bleibt also gueltig.
@@ -190,6 +200,9 @@ pub struct Executable {
     program: kw_runtime::Executable<Metal>,
     inputs: Vec<Signature>,
     outputs: Vec<Signature>,
+    /// Kernelstarts je Ausfuehrung ohne gefundenen Plan.
+    #[pyo3(get)]
+    unplanned: usize,
 }
 
 // SAFETY: Nicht `Send` und `Sync` sind nur die `MTLBuffer` der Zwischenergebnisse. `Executable`
@@ -200,16 +213,37 @@ unsafe impl Sync for Executable {}
 
 #[pymethods]
 impl Executable {
+    /// `plans`: Messdatenbank von `kw search`. Ein Kernel, den sie nicht kennt, folgt dem festen
+    /// Regelwerk und zaehlt in `unplanned`. Von einem anderen Geraet stammende Plaene rechnen
+    /// richtig, sind dort aber nicht unbedingt schnell.
     #[new]
-    #[pyo3(signature = (graph, *, fixed = Vec::new(), skip = Vec::new()))]
-    fn new(py: Python<'_>, graph: &Graph, fixed: Vec<usize>, skip: Vec<String>) -> PyResult<Self> {
+    #[pyo3(signature = (graph, *, fixed = Vec::new(), skip = Vec::new(), plans = None))]
+    fn new(
+        py: Python<'_>,
+        graph: &Graph,
+        fixed: Vec<usize>,
+        skip: Vec<String>,
+        plans: Option<PathBuf>,
+    ) -> PyResult<Self> {
         let gpu = Gpu::get(py)?;
         let graph = &graph.0;
         let outputs = graph.outputs().iter().map(|&o| graph.ty(o));
         let inputs = graph.input_types().into_iter();
         let options = Options::without(skip.iter().map(String::as_str))
             .map_err(|p| PyTypeError::new_err(format!("Pass '{p}' unbekannt")))?;
-        let program = lower_fixed(graph, &fixed, options).map_err(error)?;
+        let db = plans.as_ref().map(|path| {
+            let text = std::fs::read_to_string(path)?;
+            Db::parse(&text).map_err(|e| error(format!("{}: {e}", path.display())))
+        });
+        let db = db.transpose()?.unwrap_or_default();
+        let mut planner = |p: &Problem| match db.get(p) {
+            Some(r) => replay(&r.best),
+            None => options.schedule(),
+        };
+        let planned = lower_planned(graph, &fixed, options, &mut planner);
+        let (program, problems) = planned.map_err(error)?;
+        let every_run = problems.iter().skip(program.prepared);
+        let unplanned = every_run.filter(|p| db.get(p).is_none()).count();
         Ok(Self {
             program: kw_runtime::Executable::new(&gpu.metal, program).map_err(error)?,
             inputs: inputs
@@ -218,6 +252,7 @@ impl Executable {
             outputs: outputs
                 .map(|t| Signature::new(py, t))
                 .collect::<PyResult<_>>()?,
+            unplanned,
         })
     }
 

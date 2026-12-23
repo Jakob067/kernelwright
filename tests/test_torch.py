@@ -500,6 +500,22 @@ class Gpu(Case):
         x = torch.ones(2, device="mps")
         self.refuses("Optionen unbekannt: freezin", lambda a: a + 1, x, options={"freezin": True})
 
+    def test_found_plans_are_replayed(self):
+        x = torch.linspace(0, 1, 4096, device="mps")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "plans.txt"
+            path.write_text("# Testgeraet\n\naufgabe\n%0 = input 0 : f32[4096]\n%1 = exp %0 : f32[4096]\n"
+                            "return %1\nfund threads 512\n1.0e-6 threads 512\n2.0e-6\n")
+            options = {"plans": str(path)}
+            for f, missing in (lambda a: a.exp(), 0), (lambda a: a.sin(), 1):
+                kw.counters.clear()
+                got = torch.no_grad()(torch.compile(f, backend="kernelwright", options=options))(x)
+                self.assertTrue(torch.allclose(got, f(x), rtol=1e-6, atol=1e-6))
+                self.assertEqual(kw.counters["Kernelstarts je Aufruf"], 1)
+                self.assertEqual(kw.counters["davon ohne gefundenen Plan"], missing)
+            path.write_text("kein Geraet")
+            self.refuses("Zeile '# GERAET' fehlt", lambda a: a + 1, x, options=options)
+
     def test_empty_tensors(self):
         f = self.compiled(lambda a: (a * 2, a.sum(0)))
         y, total = f(torch.empty(0, 3, device="mps"))
