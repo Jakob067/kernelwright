@@ -1,0 +1,26 @@
+torch 2.16.0+cu132 cpu=AVX512 N=20000000
+op          eingabe   max_ulp  anteil!=0  klassenfehler(inf/nan)
+exp         alle_bits        1    0.0108      0
+exp         [-20,20]         1    0.0258      0
+log         alle_bits        1    0.0001      0
+log         [-20,20]         1    0.0011      0
+sin         alle_bits        1    0.0086      0
+sin         [-20,20]         1    0.0491      0
+cos         alle_bits        1    0.0113      0
+cos         [-20,20]         1    0.0498      0
+tanh        alle_bits        1    0.0004      0
+tanh        [-20,20]         1    0.0019      0
+sqrt        alle_bits        1    0.0059      0
+sqrt        [-20,20]         1    0.0069      0
+reciprocal  alle_bits        0    0.0000      0
+reciprocal  [-20,20]         0    0.0000      0
+-- Sonderwerte
+relu(-0,nan,-inf) [-0.0, nan, 0.0]  relu 64x(-0) vektorpfad {'-0.0'}
+maximum(0,-0),(-0,0),(nan,1),(1,nan) [0.0, -0.0, nan, nan]
+amax([1,nan]) nan  sum([]) 0.0  sum([-0,-0]) 0.0
+amax([]) -> RuntimeError amax(): Expected reduction dim to be specified for input.numel() == 0. Specify the reducti
+softmax([1,nan]) [nan, nan]  softmax([inf,1]) [nan, nan]  softmax([-inf,-inf]) [nan, nan]
+-- Reduktion: |fehler| / (u * sum|x|), u=2^-24
+n=     1000 torch=2.00e-02 sequentiell_f32=8.69e-02
+n=  1000000 torch=3.76e-04 sequentiell_f32=2.90e-02
+n=100000000 torch=1.85e-04 sequentiell_f32=8.29e-02
