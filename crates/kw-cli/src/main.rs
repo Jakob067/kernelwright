@@ -135,28 +135,9 @@ fn command(args: &[String]) -> Result<bool, String> {
             print!("{}", generate(seed)?.to_text());
             Ok(true)
         }
-        #[cfg(target_os = "macos")]
-        ("profile", [what]) => {
-            let m = model(what, &fixed)?;
-            print!("{}", kw_cli::profile::profile(&m.graph, &m.fixed, options)?);
-            Ok(true)
+        ("profile" | "search" | "plans" | "times" | "guided", files) if !files.is_empty() => {
+            on_gpu(name, files, &db, learn.as_deref(), &fixed, options)
         }
-        #[cfg(target_os = "macos")]
-        ("search", files) if !files.is_empty() => {
-            use kw_cli::tune::{Method, search};
-            let method = learn.as_deref().map_or(Method::Measure, Method::Learn);
-            search(files, &db, method)?;
-            Ok(true)
-        }
-        #[cfg(target_os = "macos")]
-        ("plans", files) if !files.is_empty() => kw_cli::tune::plans(files, &db),
-        #[cfg(target_os = "macos")]
-        ("times", [file]) => {
-            kw_cli::tune::kernels(file, &db)?;
-            Ok(true)
-        }
-        #[cfg(target_os = "macos")]
-        ("guided", files) if !files.is_empty() => kw_cli::guided::gate(files, &db),
         ("learn", files) if !files.is_empty() => {
             kw_cli::learn::offline(files, &db)?;
             Ok(true)
@@ -180,6 +161,45 @@ fn command(args: &[String]) -> Result<bool, String> {
         }
         _ => Err(USAGE.into()),
     }
+}
+
+/// Befehle, die auf der GPU messen.
+#[cfg(target_os = "macos")]
+fn on_gpu(
+    name: &str,
+    files: &[String],
+    db: &Path,
+    learn: Option<&Path>,
+    fixed: &[usize],
+    options: Options,
+) -> Result<bool, String> {
+    use kw_cli::tune::{Method, kernels, plans, search};
+    match (name, files) {
+        ("profile", [what]) => {
+            let m = model(what, fixed)?;
+            print!("{}", kw_cli::profile::profile(&m.graph, &m.fixed, options)?);
+        }
+        ("search", _) => search(files, db, learn.map_or(Method::Measure, Method::Learn))?,
+        ("plans", _) => return plans(files, db),
+        ("times", [file]) => kernels(file, db)?,
+        ("guided", _) => return kw_cli::guided::gate(files, db),
+        _ => return Err(USAGE.into()),
+    }
+    Ok(true)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn on_gpu(
+    name: &str,
+    _: &[String],
+    _: &Path,
+    _: Option<&Path>,
+    _: &[usize],
+    _: Options,
+) -> Result<bool, String> {
+    Err(format!(
+        "kw {name} misst auf der GPU, und Metal gibt es nur auf macOS"
+    ))
 }
 
 fn judge_recorded(cfg: &Config, case: &str, outputs: &str) -> Result<bool, String> {

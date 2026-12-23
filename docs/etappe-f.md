@@ -50,4 +50,4 @@ Reine GPU-Zeit je Kernel, die zehn teuersten je Modell stehen in `gate_f.txt`.
 - `freezing` setzt feste Gewichte voraus; Schreiben über `.data` bemerken wir nicht (D42).
 - Fusion entscheidet noch die handgeschriebene Schätzung. In EfficientNet zieht sie ein winziges Produkt in einen großen Kernel.
 - Takt und Temperatur sind ohne Administratorrechte nicht lesbar; ersatzweise läuft eine Taktprobe mit (Median 0,339 bis 0,340 ms in allen Modellen).
-- Eine GPU, ein Rechner, feste Shapes, nur f32 gemessen. CI ist nie gelaufen.
+- Eine GPU, ein Rechner, feste Shapes, nur f32 gemessen. Die CI läuft erst mit dem Pull Request zum ersten Mal.
