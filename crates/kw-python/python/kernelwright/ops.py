@@ -4,8 +4,9 @@ import operator
 from collections import Counter
 
 import torch
+from torch._subclasses.fake_tensor import unset_fake_temporarily
 
-from ._native import Graph
+from . import _native
 
 NAMES = {
     torch.bool: "bool", torch.int32: "i32", torch.int64: "i64",
@@ -25,6 +26,23 @@ def name_of(dtype):
     return NAMES[dtype]
 
 
+class Graph(_native.Graph):
+    """Graph-IR im Aufbau samt der Tensoren, die schon beim Uebersetzen feststehen."""
+
+    def __init__(self):
+        # CPU-Tensoren fuer die Eingaben, die auf die des FX-Graphen folgen.
+        self.constants = []
+
+    def tensor(self, t):
+        """Lauter gleiche Werte werden ein Konstantenknoten, alles andere ein Puffer."""
+        flat = t.reshape(-1)
+        same = (flat == flat[:1]).all() and not (t.dtype.is_floating_point and (flat.signbit() != flat[:1].signbit()).any())
+        if same:  # auch ohne Elemente
+            return constant(self, flat[0].item() if len(flat) else 0, t.dtype).expand(t.shape)
+        self.constants.append(t.contiguous())
+        return Value(self, self.input(name_of(t.dtype), tuple(t.shape)))
+
+
 class Value:
     """Knoten der Graph-IR. Ergaenzt, was ATen implizit macht: Broadcasting und Zahlen als Operanden."""
 
@@ -36,13 +54,24 @@ class Value:
         return self if dtype == self.dtype else Value(self.graph, self.graph.cast(self.id, name_of(dtype)))
 
     def reshape(self, shape):
-        shape = tuple(shape)
+        """Hoechstens eine -1 heisst wie in PyTorch: was uebrig bleibt."""
+        known = math.prod(d for d in shape if d != -1)
+        shape = tuple(math.prod(self.shape) // known if d == -1 else d for d in shape)
         return self if shape == self.shape else Value(self.graph, self.graph.reshape(self.id, shape))
 
     def expand(self, shape):
         shape = tuple(shape)
         x = self.reshape((1,) * (len(shape) - len(self.shape)) + self.shape)
         return x if shape == x.shape else Value(x.graph, x.graph.expand(x.id, shape))
+
+    def pad(self, lo, hi, value):
+        if not any(lo) and not any(hi):
+            return self
+        return Value(self.graph, self.graph.pad(self.id, list(lo), list(hi), number(value, self.dtype)))
+
+    def window(self, axis, size, stride, dilation):
+        """Achse N -> [Fenster, size]."""
+        return Value(self.graph, self.graph.window(self.id, axis, size, stride, dilation))
 
     def op(self, name, *others):
         """Elementweise auf dem Datentyp von `self`, siehe `apply`."""
@@ -80,8 +109,12 @@ class Value:
     __radd__, __rmul__ = __add__, __mul__
 
 
+def number(x, dtype):
+    return bool(x) if dtype == torch.bool else x
+
+
 def constant(graph, x, dtype):
-    return Value(graph, graph.constant(name_of(dtype), x))
+    return Value(graph, graph.constant(name_of(dtype), number(x, dtype)))
 
 
 def apply(graph, name, dtype, *xs):
@@ -123,6 +156,18 @@ def unary(name):
     return lambda g, out, self: self.to(out.dtype).op(name)
 
 
+lowers("rsqrt.default")(lambda g, out, self: 1 / self.to(out.dtype).wide().op("sqrt"))
+
+
+@lowers("log1p.default")
+def log1p(g, out, self):
+    """log(u) * x / (u - 1) mit u = 1 + x: der Rundungsfehler von u kuerzt sich heraus (Kahan)."""
+    x = self.to(out.dtype).wide()
+    u = 1 + x
+    y = elementwise("select", u.op("cmp.eq", 1), x, u.op("log") * (x / (u - 1)))
+    return elementwise("select", u.op("cmp.eq", math.inf), u, y)
+
+
 for aten, ir in {"abs": "abs", "neg": "neg", "exp": "exp", "log": "log", "sin": "sin", "cos": "cos", "tanh": "tanh",
                  "sqrt": "sqrt", "reciprocal": "recip", "floor": "floor"}.items():
     lowers(f"{aten}.default")(unary(ir))
@@ -136,7 +181,7 @@ def arithmetic(name):
 
 lowers("add.Tensor")(arithmetic("add"))
 lowers("sub.Tensor")(arithmetic("sub"))
-lowers("mul.Tensor")(arithmetic("mul"))
+lowers("mul.Tensor", "mul.Scalar")(arithmetic("mul"))
 lowers("div.Tensor")(arithmetic("div"))
 lowers("fmod.Tensor", "fmod.Scalar")(arithmetic("rem"))
 lowers("maximum.default")(arithmetic("max"))
@@ -242,6 +287,12 @@ def mean(g, out, self, dim=None, keepdim=False, dtype=None):
     return self.to(out.dtype).wide().mean(dim, keepdim)
 
 
+@lowers("any.default", "any.dim", "any.dims")
+def any_(g, out, self, dim=None, keepdim=False):
+    dims = [dim] if type(dim) is int else dim
+    return self.to(torch.bool).to(torch.int32).reduce("reduce.max", dims, keepdim)
+
+
 @lowers("amax.default")
 def amax(g, out, self, dim=None, keepdim=False):
     return self.reduce("reduce.max", dim, keepdim)
@@ -287,7 +338,19 @@ def layer_norm(g, out, input, normalized_shape, weight, bias, eps):
     return y, mean, scale
 
 
-# --- Matrixprodukte
+@lowers("_native_batch_norm_legit_no_training.default")
+def batch_norm(g, out, input, weight, bias, running_mean, running_var, momentum, eps):
+    """x * scale + shift wie PyTorch auf der CPU; beides haengt nur vom Kanal ab."""
+    x = input.wide()
+    scale = 1 / (running_var.wide() + eps).op("sqrt")
+    scale = scale if weight is None else scale * weight.wide()
+    shift = -(running_mean.wide() * scale)
+    shift = shift if bias is None else bias.wide() + shift
+    per_channel = lambda v: v.reshape((-1,) + (1,) * (len(x.shape) - 2))
+    return x * per_channel(scale) + per_channel(shift), None, None
+
+
+# --- Matrixprodukte, Faltung, Pooling
 def matmul(a, b):
     return Value(a.graph, a.graph.matmul(a.id, b.id))
 
@@ -302,6 +365,57 @@ def addmm(g, out, self, mat1, mat2, beta=1, alpha=1):
     if beta == 0:  # laut Doku wird `self` dann nicht gelesen, auch kein NaN
         return product
     return product + (self if beta == 1 else self * beta)
+
+
+@lowers("_scaled_dot_product_efficient_attention.default")
+def attention(g, out, query, key, value, attn_bias, compute_log_sumexp, dropout_p=0.0, is_causal=False, scale=None):
+    """So fasst PyTorch `scaled_dot_product_attention` auf MPS. Zwischen den Schritten wird nicht gerundet."""
+    if dropout_p:
+        raise Unsupported("Dropout")
+    q, k, v = (x.wide() for x in (query, key, value))
+    order = [*range(len(k.shape) - 2), len(k.shape) - 1, len(k.shape) - 2]
+    scores = matmul(q, permute(g, None, k, order)) * (scale or 1 / math.sqrt(q.shape[-1]))
+    if is_causal:
+        past = g.tensor(torch.ones(scores.shape[-2:], dtype=torch.bool).tril())
+        scores = elementwise("select", past, scores, constant(g, -math.inf, scores.dtype))
+    if attn_bias is not None:
+        scores = scores + attn_bias.wide()
+    return matmul(softmax(g, None, scores, -1, False), v), None, None, None
+
+
+def per_axis(x, rank):
+    """ATen erlaubt eine Zahl fuer alle Achsen."""
+    x = [x] if type(x) is int else list(x)
+    return x * rank if len(x) == 1 else x
+
+
+@lowers("convolution.default")
+def convolution(g, out, input, weight, bias, stride, padding, dilation, transposed, output_padding, groups):
+    rank = len(input.shape) - 2
+    if transposed or rank not in (1, 2):
+        raise Unsupported("transponiert" if transposed else f"{rank} raeumliche Achsen")
+    stride, padding, dilation = (per_axis(v, rank) for v in (stride, padding, dilation))
+    x = input.pad([0, 0, *padding], [0, 0, *padding], 0)
+    if rank == 1:  # eine Achse der Laenge 1 davor
+        x, weight = (v.reshape((*v.shape[:2], 1, v.shape[2])) for v in (x, weight))
+        stride, dilation = [1, *stride], [1, *dilation]
+    y = Value(g, g.conv2d(x.id, weight.id, stride, dilation, groups)).reshape(out.shape)
+    return y if bias is None else y + bias.reshape((-1,) + (1,) * rank)
+
+
+@lowers("max_pool2d_with_indices.default")
+def max_pool2d(g, out, self, kernel_size, stride=(), padding=0, dilation=1, ceil_mode=False):
+    x, batched = self, len(self.shape) == 4
+    x = x if batched else x.reshape((1, *x.shape))
+    size, padding, dilation = (per_axis(v, 2) for v in (kernel_size, padding, dilation))
+    stride = per_axis(stride, 2) if stride else size
+    # Mit ceil_mode ragt das letzte Fenster ueber den Rand hinaus; die Zielform kennt der Fake-Tensor.
+    end = [(n - 1) * s + d * (k - 1) + 1 for n, s, d, k in zip(out[0].shape[-2:], stride, dilation, size)]
+    after = [max(e - lo - n, 0) for e, lo, n in zip(end, padding, x.shape[2:])]
+    lowest = -math.inf if x.dtype.is_floating_point else torch.iinfo(x.dtype).min
+    x = x.pad([0, 0, *padding], [0, 0, *after], lowest)
+    x = x.window(2, size[0], stride[0], dilation[0]).window(4, size[1], stride[1], dilation[1])
+    return x.reduce("reduce.max", [3, 5]).reshape(out[0].shape), None
 
 
 # --- Umformungen. Die Zielform kennt der Fake-Tensor.
@@ -333,14 +447,50 @@ def select(g, out, self, dim, index):
     return Value(g, g.slice(self.id, starts, kept, [1] * len(kept))).reshape(out.shape)
 
 
+@lowers("split_with_sizes.default")
+def split_with_sizes(g, out, self, split_sizes, dim=0):
+    ends = [sum(split_sizes[:i + 1]) for i in range(len(split_sizes))]
+    return [slice_(g, o, self, dim, end - n, end) for o, n, end in zip(out, split_sizes, ends)]
+
+
+@lowers("cat.default")
+def cat(g, out, tensors, dim=0):
+    """Jeder Teil auf volle Laenge aufgefuellt, dann nach dem Index ausgewaehlt: keine Rechnung auf den
+    Werten, also bleiben -0.0 und NaN erhalten."""
+    dim %= len(out.shape)
+    result, at = None, 0
+    for t in tensors:
+        if t.shape == (0,) and len(out.shape) > 1:  # laut Doku erlaubt und ohne Wirkung
+            continue
+        lo, hi = [0] * len(out.shape), [0] * len(out.shape)
+        lo[dim], hi[dim] = at, out.shape[dim] - at - t.shape[dim]
+        at += t.shape[dim]
+        x = t.to(out.dtype).pad(lo, hi, 0)
+        inside = lambda: constant(g, True, torch.bool).expand(t.shape).pad(lo, hi, False)
+        result = x if result is None else elementwise("select", inside(), x, result)
+    return result
+
+
+# --- Zugriff ueber Tabellen
+def gather(g, data, axis, index):
+    return Value(g, g.gather(data.id, axis, index.id))
+
+
+lowers("embedding.default")(lambda g, out, weight, indices, *_: gather(g, weight, 0, indices))
+
+
+@lowers("index.Tensor")
+def index(g, out, self, indices):
+    used = [(axis, i) for axis, i in enumerate(indices) if i is not None]
+    if len(used) != 1 or used[0][1].dtype == torch.bool:
+        raise Unsupported("nur ein Index, und der mit ganzen Zahlen")
+    axis, i = used[0]
+    return gather(g, self, axis, elementwise("select", i.op("cmp.lt", 0), i + self.shape[axis], i))
+
+
 # --- Konstanten und Typen. `out` traegt Datentyp und Form schon.
-def filled(g, out, x):
-    return constant(g, x, out.dtype).expand(out.shape)
-
-
-lowers("scalar_tensor.default")(lambda g, out, s, **_: filled(g, out, s))
-lowers("full.default")(lambda g, out, size, fill_value, **_: filled(g, out, fill_value))
-lowers("full_like.default")(lambda g, out, self, fill_value, **_: filled(g, out, fill_value))
+lowers("full_like.default")(
+    lambda g, out, self, fill_value, **_: constant(g, fill_value, out.dtype).expand(out.shape))
 
 
 @lowers("_to_copy.default")
@@ -349,43 +499,80 @@ def to_copy(g, out, self, **_):
     return self.to(out.dtype)
 
 
+def deterministic(target):
+    """Darf PyTorch das beim Uebersetzen einmal ausrechnen, statt bei jedem Aufruf?"""
+    if not isinstance(target, torch._ops.OpOverload) or target._schema.is_mutable:
+        return False
+    return torch.Tag.nondeterministic_seeded not in target.tags and not target._schema.name.startswith("aten::empty")
+
+
+def evaluate(n, values):
+    """Knoten, der nur von Konstanten abhaengt (Positionen, Masken): PyTorch rechnet ihn auf der CPU aus."""
+    args, kwargs = (torch.fx.node.map_arg(a, values.__getitem__) for a in (n.args, n.kwargs))
+    if "device" in kwargs:
+        kwargs = {**kwargs, "device": "cpu"}
+    return n.target(*args, **kwargs)
+
+
 def to_graph(gm):
+    # torch.compile uebersetzt mit FakeTensors. Ein Zugriff auf Werte waere dort ein Fehler, den Dynamo
+    # verschluckt: Der Rest des Modells liefe still in Eager.
+    with unset_fake_temporarily():
+        return convert(gm)
+
+
+def convert(gm):
     """FX-Graph aus AOTAutograd -> (Graph-IR, Ausgaben). Eine Ausgabe ist die Nummer eines
     IR-Ergebnisses oder, in einem Tupel verpackt, ein Wert, der kein Tensor ist."""
-    nodes = list(gm.graph.nodes)
-    known = lambda n: n.target in TABLE or n.target is operator.getitem
+    nodes, constant_nodes = list(gm.graph.nodes), set()
+    for n in nodes:
+        foldable = n.target is operator.getitem or n.op == "call_function" and deterministic(n.target)
+        if foldable and constant_nodes.issuperset(n.all_input_nodes):
+            constant_nodes.add(n)
+    known = lambda n: n in constant_nodes or n.target in TABLE or n.target is operator.getitem
     missing = Counter(str(n.target) for n in nodes if n.op == "call_function" and not known(n))
     missing.update(f"{n.op} {n.target}" for n in nodes if n.op not in ("placeholder", "call_function", "output"))
     if missing:
         raise Unsupported("nicht unterstuetzt: " + ", ".join(f"{t} ({k}x)" for t, k in missing.most_common()))
-    graph, values = Graph(), {}
-    for n in nodes:
+    graph, values, folded = Graph(), {}, {}
+    for n in (n for n in nodes if n.op == "placeholder"):
         out = n.meta.get("val")
-        if n.op == "placeholder":
-            if not isinstance(out, torch.Tensor) or not all(type(d) is int for d in out.shape):
-                raise Unsupported(f"Eingabe {n} hat keine feste Form: torch.compile(..., dynamic=False) verwenden")
-            values[n] = Value(graph, graph.input(name_of(out.dtype), tuple(out.shape)))
-        elif n.op == "call_function":
-            values[n] = lower(graph, n, out, values)
+        if not isinstance(out, torch.Tensor) or not all(type(d) is int for d in out.shape):
+            raise Unsupported(f"Eingabe {n} hat keine feste Form: torch.compile(..., dynamic=False) verwenden")
+        values[n] = Value(graph, graph.input(name_of(out.dtype), tuple(out.shape)))
+
+    def use(n):
+        """Wert eines Knotens; eine Konstante kommt erst in den Graphen, wenn sie jemand braucht."""
+        if n not in values:
+            values[n] = graph.tensor(folded[n])
+        return values[n]
+
+    for n in (n for n in nodes if n.op == "call_function"):
+        if n in constant_nodes:
+            folded[n] = evaluate(n, folded)
+        else:
+            values[n] = lower(graph, n, n.meta.get("val"), use)
     results = gm.graph.output_node().args[0]
     tensors = [r for r in results if isinstance(r, torch.fx.Node)]
-    graph.set_outputs([values[r].id for r in tensors])
+    graph.set_outputs([use(r).id for r in tensors])
     numbers = iter(range(len(tensors)))
     return graph, [next(numbers) if isinstance(r, torch.fx.Node) else (r,) for r in results]
 
 
-def lower(graph, n, out, values):
-    args, kwargs = (torch.fx.node.map_arg(a, values.__getitem__) for a in (n.args, n.kwargs))
+def lower(graph, n, out, use):
+    args, kwargs = (torch.fx.node.map_arg(a, use) for a in (n.args, n.kwargs))
     try:
         if n.target is operator.getitem:
+            if args[0][args[1]] is None:
+                raise Unsupported("dieses Ergebnis berechnet kernelwright nicht")
             return args[0][args[1]]
         result = TABLE[n.target](graph, out, *args, **kwargs)
     except (Unsupported, TypeError, ValueError) as e:
         raise Unsupported(f"{n.format_node()}: {e}") from e
     single = isinstance(out, torch.Tensor)
     pairs = [(result, out)] if single else list(zip(result, out))
-    done = tuple(r.to(o.dtype) for r, o in pairs)
+    done = tuple(r and r.to(o.dtype) for r, o in pairs)
     for r, (_, o) in zip(done, pairs):
-        if r.shape != tuple(o.shape):
+        if r is not None and r.shape != tuple(o.shape):
             raise AssertionError(f"{n.format_node()}: Form {r.shape} statt {tuple(o.shape)}")
     return done[0] if single else done

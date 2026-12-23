@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 
 /// Graph-IR im Aufbau. Knoten sind Nummern, Datentypen und Operationen heissen wie in der Textform.
 /// Typen und Formen leitet die IR her; ein Verstoss ist ein `ValueError`.
-#[pyclass]
+#[pyclass(subclass)]
 #[derive(Default)]
 pub struct Graph(pub kw_ir::Graph);
 
@@ -112,9 +112,55 @@ impl Graph {
         self.view(x, ViewOp::Slice { start, len, step })
     }
 
+    fn pad(
+        &mut self,
+        x: u32,
+        lo: Vec<u64>,
+        hi: Vec<u64>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<u32> {
+        let value = scalar(self.node(x)?.dtype, value)?;
+        let (lo, hi) = (lo.into(), hi.into());
+        self.view(x, ViewOp::Pad { lo, hi, value })
+    }
+
+    /// Achse N -> [Fenster, size].
+    fn window(&mut self, x: u32, axis: u8, size: u64, stride: u64, dilation: u64) -> PyResult<u32> {
+        let window = ViewOp::Window {
+            axis,
+            size,
+            stride,
+            dilation,
+        };
+        self.view(x, window)
+    }
+
+    fn gather(&mut self, data: u32, axis: u8, index: u32) -> PyResult<u32> {
+        let (data, index) = (NodeId(data), NodeId(index));
+        self.add(Op::Gather { data, axis, index })
+    }
+
     fn matmul(&mut self, a: u32, b: u32) -> PyResult<u32> {
         let (a, b) = (NodeId(a), NodeId(b));
         self.add(Op::Composite(Composite::MatMul { a, b }))
+    }
+
+    /// NCHW x OIHW ohne Rand.
+    fn conv2d(
+        &mut self,
+        x: u32,
+        w: u32,
+        stride: [u64; 2],
+        dilation: [u64; 2],
+        groups: u64,
+    ) -> PyResult<u32> {
+        self.add(Op::Composite(Composite::Conv2d {
+            x: NodeId(x),
+            w: NodeId(w),
+            stride,
+            dilation,
+            groups,
+        }))
     }
 
     fn set_outputs(&mut self, outputs: Vec<u32>) -> PyResult<()> {

@@ -5,6 +5,7 @@ import torch
 from torch._decomp import core_aten_decompositions
 from torch._dynamo import register_backend
 from torch._dynamo.backends.common import aot_autograd
+from torch._subclasses.fake_tensor import unset_fake_temporarily
 
 from . import _native
 from .ops import Unsupported, to_graph
@@ -18,6 +19,8 @@ class Program:
 
     def __init__(self, gm):
         self.graph, self.results = to_graph(gm)
+        with unset_fake_temporarily():
+            self.constants = [c.to("mps") for c in self.graph.constants]
         self.executable = _native.Executable(self.graph)
         self.types = self.executable.outputs
         counters["Graphen"] += 1
@@ -27,7 +30,7 @@ class Program:
         inputs = [a.resolve_neg().contiguous() for a in args]
         counters["kopierte Eingaben"] += sum(a is not b for a, b in zip(args, inputs))
         outputs = [torch.empty(shape, dtype=dtype, device="mps") for dtype, shape in self.types]
-        self.executable.run(inputs, outputs)
+        self.executable.run([*inputs, *self.constants], outputs)
         return [outputs[r] if type(r) is int else r[0] for r in self.results]
 
 

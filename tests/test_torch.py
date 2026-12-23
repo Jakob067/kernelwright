@@ -79,7 +79,7 @@ class Recorder:
 
         def call(*args):
             got = run(*args)
-            self.calls.append((graph, args, [x for x in got if isinstance(x, torch.Tensor)]))
+            self.calls.append((graph, (*args, *graph.constants), [x for x in got if isinstance(x, torch.Tensor)]))
             return got
         return call
 
@@ -182,6 +182,29 @@ CASES = {
     "addmm": lambda a, b: torch.addmm(b, a, b, beta=0.5, alpha=2),
     "addmm beta 0": lambda a, b: torch.addmm(b, a, b, beta=0),
     "linear 3D": lambda a, b: F.linear(a.view(2, 4, 8), b[:5], b[0, :5]),
+    "conv2d": lambda a, b: F.conv2d(a.view(1, 1, 8, 8), b[:4].view(2, 1, 4, 4), b[4, :2], 2, 1),
+    "conv2d Gruppen": lambda a, b: F.conv2d(a.view(2, 2, 4, 4), b[:2].view(4, 1, 2, 2), groups=2, dilation=2),
+    "conv1d": lambda a, b: F.conv1d(a.view(2, 4, 8), b[:4, :3].reshape(4, 1, 3), b[4, :4], padding=2, groups=4),
+    "batch_norm": lambda a, b: F.batch_norm(a, b[0], b[1].abs(), b[2], b[3]),
+    "batch_norm 2D": lambda a, b: F.batch_norm(a.view(2, 2, 4, 4), b[0, :2], b[1, :2].abs()),
+    "max_pool2d": lambda a, b: F.max_pool2d(a[None], 3, 2, 1),
+    "max_pool2d ceil": lambda a, b: F.max_pool2d(a.view(2, 2, 4, 4), 3, 2, ceil_mode=True),
+    "rsqrt": lambda a, b: a.rsqrt(),
+    "log1p": lambda a, b: a.log1p(),
+    "log1p klein": lambda a, b: (a * 1e-3).log1p(),
+    "any": lambda a, b: (a > 1).any(),
+    "any 1": lambda a, b: a.any(1),
+    "any 0 1": lambda a, b: a.view(2, 4, 8).any((0, 1)),
+    "cat": lambda a, b: torch.cat([a, b[:2], a[1:2]]),
+    "cat -1": lambda a, b: torch.cat([a > 0, b < 0], -1),
+    "stack": lambda a, b: torch.stack([a, b], 1),
+    "split": lambda a, b: a.split([3, 5], 1)[1] - b[:, :5],
+    "embedding": lambda a, b: F.embedding((a > 0).long() + 2, b),
+    "index": lambda a, b: a[:, (b[0] > 0).long() - 1],
+    "Konstante": lambda a, b: a + torch.arange(8, dtype=a.dtype, device=a.device).cumsum(0),
+    "Konstante -0": lambda a, b: a * torch.full((8,), -0.0, dtype=a.dtype, device=a.device),
+    "Maske": lambda a, b: a.masked_fill(torch.ones(8, 8, device=a.device).triu(1).bool(), -1.0),
+    "attention": lambda a, b: F.scaled_dot_product_attention(a.view(1, 2, 4, 8), b.view(1, 2, 4, 8), a.view(1, 2, 4, 8), is_causal=True),
     "view": lambda a, b: -a.view(4, 16),
     "flatten": lambda a, b: -a.flatten(),
     "unsqueeze": lambda a, b: -a.unsqueeze(1),
@@ -211,7 +234,18 @@ CPU_REFERENCE = {
     "pow -0.5": lambda a, b: (a.float() ** -0.5).to(a.dtype),
     "log_softmax": lambda a, b: F.log_softmax(a.float(), -1).to(a.dtype),
     "log_softmax gross": lambda a, b: F.log_softmax((a * 100).float(), -1).to(a.dtype),
+    "attention": lambda a, b: math_attention(a.view(1, 2, 4, 8), b.view(1, 2, 4, 8)),
 }
+
+
+def math_attention(a, b):
+    """Zerlegt wie im erfassten Graphen; sonst nimmt die CPU einen Kernel, der anders rundet."""
+    with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.MATH):
+        return F.scaled_dot_product_attention(a, b, a, is_causal=True)
+
+
+# Erzeugt PyTorch nur, wenn die Tensoren auf MPS liegen; das prueft der GPU-Teil.
+MPS_ONLY = {torch.ops.aten._scaled_dot_product_efficient_attention.default}
 # Ganze Zahlen; b ist nie 0.
 INTEGER_CASES = {
     "neg": lambda a, b: -a,
@@ -266,6 +300,7 @@ class Case(unittest.TestCase):
             for name, a, b in inputs(dtype):
                 with self.subTest(dtype=dtype, daten=name), torch.no_grad():
                     f(a.to(device), b.to(device))
+                    self.assertEqual(len(recorder.calls), 1, "Graph zerfallen")
                     graph, args, got = recorder.calls.pop()
                     self.assertEqual(len(got), len(cases))
                     if device == "cpu":
@@ -285,7 +320,8 @@ class Mapping(Case):
     def test_every_table_entry(self):
         used = self.check_all(CASES, FLOATS, float_inputs, "cpu")
         used |= self.check_all(INTEGER_CASES, (torch.int64, torch.int32), integer_inputs, "cpu")
-        self.assertEqual(sorted(str(t) for t in TABLE if t not in used), [], "ungetestete Tabelleneintraege")
+        missing = {t for t in TABLE if t not in used}
+        self.assertEqual(missing, MPS_ONLY, "ungetestete Tabelleneintraege")
 
 
 def mlp(dtype=torch.float32):
@@ -303,7 +339,8 @@ class Gpu(Case):
         kw.counters.clear()
 
     def test_every_table_entry(self):
-        self.check_all(CASES, FLOATS, float_inputs, "mps")
+        used = self.check_all(CASES, FLOATS, float_inputs, "mps")
+        self.assertLessEqual(MPS_ONLY, used)
         self.check_all(INTEGER_CASES, (torch.int64, torch.int32), integer_inputs, "mps")
 
     def test_accuracy_matches_eager(self):
