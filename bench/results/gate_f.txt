@@ -1,170 +1,169 @@
 
 resnet50: 60 Proben aus 5 Prozessen; Gegner ist 'Inductor max-autotune, channels_last'
                                                        ms         p25-p75  Latenz    gegen Inductor (95 %)  Eager   Fehler
-  kernelwright, messende Suche                      2.114   2.110-2.118     2.571   1.353x (1.342-1.357)  1.61x  1.8e-05
-  kernelwright, gelernte Suche                      2.147   2.144-2.151     2.605   1.332x (1.324-1.334)  1.58x  1.8e-05
-  Rauschen: kernelwright, gelernte Suche            2.147   2.144-2.150     2.613   1.331x (1.324-1.333)  1.58x 
-  kernelwright ohne Suche                           2.491   2.488-2.494     2.947   1.147x (1.143-1.149)  1.36x  1.8e-05
-  Inductor max-autotune, channels_last              2.859   2.854-2.863     3.174   1.000x (1.000-1.000)  1.19x  1.8e-05
-  Inductor max-autotune, freezing, channels_last    2.861   2.852-2.864     3.183   1.000x (0.995-1.002)  1.19x  1.8e-05
-  Inductor max-autotune                             3.177   3.173-3.181     3.527   0.900x (0.896-0.902)  1.07x  1.8e-05
-  Inductor max-autotune, freezing                   3.178   3.174-3.182     3.528   0.899x (0.896-0.901)  1.07x  1.8e-05
-  Eager                                             3.395   3.391-3.402     3.690   0.842x (0.836-0.843)  1.00x  1.8e-05
-  Inductor reduce-overhead                          3.514   3.509-3.522     3.859   0.813x (0.808-0.815)  0.97x  1.8e-05
-  Inductor                                          3.516   3.511-3.522     3.853   0.813x (0.808-0.815)  0.97x  1.8e-05
-  Eager, channels_last                              3.564   3.557-3.572     3.862   0.802x (0.796-0.804)  0.95x  1.8e-05
-  Rauschen 0.9997 (0.9988-1.0006), Taktprobe 0.338 ms, 0.309-0.527
-  Urteil: schneller als 'Inductor max-autotune, channels_last', 1.332x (1.324-1.334), Rauschband 0.0012
-  Inductor                                        erster Aufruf   1.83 s, zweiter    12.66 ms, ab dem sechsten    3.87 ms
-  Inductor max-autotune                           erster Aufruf   1.86 s, zweiter    10.36 ms, ab dem sechsten    3.55 ms
-  kernelwright, gelernte Suche                    erster Aufruf   0.79 s, zweiter     5.32 ms, ab dem sechsten    2.62 ms
-  Suche learned  35 Kernel, 175 Plaene, 3.4 s
-  Suche measured 35 Kernel, 1891 Plaene, 27.7 s
+  kernelwright, messende Suche                      2.119   2.117-2.122     2.573   1.334x (1.331-1.337)  1.59x  1.8e-05
+  Rauschen: kernelwright, gelernte Suche            2.134   2.131-2.137     2.590   1.325x (1.321-1.328)  1.58x 
+  kernelwright, gelernte Suche                      2.135   2.132-2.138     2.592   1.324x (1.322-1.327)  1.58x  1.8e-05
+  kernelwright ohne Suche                           2.487   2.485-2.489     2.931   1.137x (1.135-1.139)  1.36x  1.8e-05
+  Inductor max-autotune, channels_last              2.826   2.823-2.831     3.128   1.000x (1.000-1.000)  1.19x  1.8e-05
+  Inductor max-autotune, freezing, channels_last    2.830   2.829-2.836     3.139   0.998x (0.998-0.999)  1.19x  1.8e-05
+  Inductor max-autotune                             3.154   3.148-3.164     3.500   0.896x (0.891-0.899)  1.07x  1.8e-05
+  Inductor max-autotune, freezing                   3.160   3.156-3.166     3.510   0.895x (0.891-0.898)  1.07x  1.8e-05
+  Eager                                             3.376   3.372-3.380     3.659   0.837x (0.836-0.839)  1.00x  1.8e-05
+  Inductor                                          3.492   3.485-3.494     3.815   0.810x (0.808-0.812)  0.97x  1.8e-05
+  Inductor reduce-overhead                          3.492   3.485-3.495     3.816   0.810x (0.808-0.812)  0.97x  1.8e-05
+  Eager, channels_last                              3.522   3.518-3.527     3.827   0.803x (0.801-0.804)  0.96x  1.8e-05
+  Rauschen 1.0000 (0.9995-1.0008), Taktprobe 0.339 ms, 0.334-0.458
+  Urteil: schneller als 'Inductor max-autotune, channels_last', 1.324x (1.322-1.327), Rauschband 0.0008
+  Einzelner Aufruf: 1.208x (1.205-1.213) gegen 'Inductor max-autotune, channels_last'
+  Erster Aufruf, Median aus 3 Prozessen; in Klammern der zweite und ab dem sechsten
+    Inductor max-autotune            nie uebersetzt   1.92 s (8.4 und 3.6 ms)    System-Cache warm   1.82 s (7.8 und 3.5 ms)
+    kernelwright, gelernte Suche     nie uebersetzt   2.03 s (4.3 und 2.8 ms)    System-Cache warm   0.77 s (4.8 und 2.6 ms)
+  Suche learned  35 Kernel, 175 Plaene, 2.9 s
+  Suche measured 35 Kernel, 1924 Plaene, 29.6 s
   Fehlerschranke 3.8e-05 gegen f64; {'Graphen': 1, 'Kernelstarts je Aufruf': 57, 'davon ohne gefundenen Plan': 0, 'kopierte Eingaben': 0, 'Vorbereitungen': 1}
   {"strom": "AC Power", "powermode": "0", "waerme": "Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded"}
   Verworfen wegen Stromwechsel: 0 Prozesse
 
-  Je Lauf 1862 us in 57 Kernelstarts, Inductor 2659 us in 104 Schritten
+  Je Lauf 1823 us in 57 Kernelstarts, Inductor 2668 us in 104 Schritten
     Starts      us Anteil   Inductor: Zahl Produkt danach   Kernel
-        5x    45.5  12.2%                6    70.3    1.6   Faltung 256x256x3x3 auf 14x14; mul add max
-        2x   104.5  11.2%                3   200.9    1.3   Faltung 512x512x3x3 auf 7x7; mul add max
-        5x    28.4   7.6%               11    23.9    2.5   196x1024 * 1024x256, Ausgabe 1x16x16x256; mul add max
-        3x    42.2   6.8%                4    55.9    2.0   Faltung 128x128x3x3 auf 28x28; mul add max
-        3x    36.9   5.9%                3    30.6    2.9   Faltung 64x64x3x3 auf 56x56; sqrt div mul neg add max
-        1x    97.6   5.2%                3   200.9    1.3   Faltung 512x512x3x3 auf 7x7; mul add max
-        4x    22.5   4.8%               11    23.9    2.5   196x256 * 256x1024; mul add max
-        2x    43.2   4.6%                5    33.6    2.8   49x2048 * 2048x512, Ausgabe 1x9x9x512; mul add max
-        1x    59.0   3.2%                1    98.3    3.5   Faltung 2048x1024x1x1 auf 7x7; mul add max
-        3x    17.7   2.8%                7    21.6    5.5   784x512 * 512x128, Ausgabe 1x30x30x128; mul add max
-  Langsamer als Inductors Produkt allein: 7 Kernel, zusammen 67 us je Lauf
-        5x    28.4 statt   23.9 us,    22 us je Lauf   196x1024 * 1024x256, Ausgabe 1x16x16x256; mul add max
-        2x    43.2 statt   33.6 us,    19 us je Lauf   49x2048 * 2048x512, Ausgabe 1x9x9x512; mul add max
+        5x    45.5  12.5%                6    70.7    1.6   Faltung 256x256x3x3 auf 14x14; mul add max
+        2x    87.9   9.6%                3   198.8    1.3   Faltung 512x512x3x3 auf 7x7; mul add max
+        5x    28.3   7.8%               11    24.0    2.5   196x1024 * 1024x256, Ausgabe 1x16x16x256; mul add max
+        3x    42.3   7.0%                4    56.0    2.0   Faltung 128x128x3x3 auf 28x28; mul add max
+        3x    36.9   6.1%                3    30.6    3.0   Faltung 64x64x3x3 auf 56x56; sqrt div mul neg add max
+        4x    22.8   5.0%               11    24.0    2.5   196x256 * 256x1024; mul add max
+        1x    90.1   4.9%                3   198.8    1.3   Faltung 512x512x3x3 auf 7x7; mul add max
+        2x    43.1   4.7%                5    33.9    2.8   49x2048 * 2048x512, Ausgabe 1x9x9x512; mul add max
+        1x    57.8   3.2%                1    99.4    3.6   Faltung 2048x1024x1x1 auf 7x7; mul add max
+        3x    17.7   2.9%                7    21.7    5.6   784x512 * 512x128, Ausgabe 1x30x30x128; mul add max
+  Langsamer als Inductors Produkt allein: 7 Kernel, zusammen 65 us je Lauf
+        5x    28.3 statt   24.0 us,    22 us je Lauf   196x1024 * 1024x256, Ausgabe 1x16x16x256; mul add max
         3x    36.9 statt   30.6 us,    19 us je Lauf   Faltung 64x64x3x3 auf 56x56; sqrt div mul neg add max
-        1x    22.1 statt   18.8 us,     3 us je Lauf   3136x64 * 64x256; mul add max
-        1x    20.0 statt   18.8 us,     1 us je Lauf   3136x64 * 64x256; mul add max
+        2x    43.1 statt   33.9 us,    18 us je Lauf   49x2048 * 2048x512, Ausgabe 1x9x9x512; mul add max
+        1x    22.1 statt   19.0 us,     3 us je Lauf   3136x64 * 64x256; mul add max
+        1x    20.3 statt   19.0 us,     1 us je Lauf   3136x64 * 64x256; mul add max
 
 efficientnet_b0: 60 Proben aus 5 Prozessen; Gegner ist 'Inductor max-autotune, channels_last'
                                                        ms         p25-p75  Latenz    gegen Inductor (95 %)  Eager   Fehler
-  kernelwright, messende Suche                      0.718   0.717-0.719     1.291   1.742x (1.736-1.746)  2.68x  2.8e-06
-  kernelwright, gelernte Suche                      0.726   0.724-0.727     1.293   1.725x (1.716-1.738)  2.65x  2.7e-06
-  Rauschen: kernelwright, gelernte Suche            0.726   0.724-0.728     1.293   1.721x (1.715-1.740)  2.65x 
-  kernelwright ohne Suche                           1.168   1.166-1.170     1.699   1.070x (1.069-1.072)  1.65x  2.7e-06
-  Inductor max-autotune, channels_last              1.251   1.245-1.256     1.520   1.000x (1.000-1.000)  1.54x  2.7e-06
-  Inductor max-autotune                             1.253   1.246-1.259     1.528   0.998x (0.994-1.003)  1.54x  2.7e-06
-  Inductor max-autotune, freezing, channels_last    1.259   1.253-1.267     1.529   0.992x (0.986-0.998)  1.53x  2.7e-06
-  Inductor max-autotune, freezing                   1.260   1.255-1.268     1.524   0.992x (0.988-0.998)  1.53x  2.7e-06
-  Inductor                                          1.445   1.440-1.451     1.782   0.865x (0.864-0.868)  1.33x  2.7e-06
-  Inductor reduce-overhead                          1.446   1.440-1.453     1.792   0.865x (0.860-0.868)  1.33x  2.7e-06
-  Eager                                             1.926   1.913-1.932     2.173   0.649x (0.646-0.653)  1.00x  2.7e-06
-  Eager, channels_last                              1.930   1.918-1.942     2.218   0.648x (0.645-0.652)  1.00x  2.8e-06
-  Rauschen 0.9994 (0.9986-1.0005), Taktprobe 0.339 ms, 0.335-0.458
-  Urteil: schneller als 'Inductor max-autotune, channels_last', 1.725x (1.716-1.738), Rauschband 0.0014
-  Inductor                                        erster Aufruf   2.47 s, zweiter     5.71 ms, ab dem sechsten    1.83 ms
-  Inductor max-autotune                           erster Aufruf   2.50 s, zweiter     5.11 ms, ab dem sechsten    1.69 ms
-  kernelwright, gelernte Suche                    erster Aufruf   1.01 s, zweiter     4.39 ms, ab dem sechsten    1.90 ms
-  Suche learned  79 Kernel, 395 Plaene, 5.2 s
-  Suche measured 79 Kernel, 4291 Plaene, 40.0 s
+  Rauschen: kernelwright, gelernte Suche            0.720   0.717-0.723     1.292   1.746x (1.738-1.753)  2.68x 
+  kernelwright, gelernte Suche                      0.720   0.718-0.722     1.287   1.744x (1.738-1.751)  2.68x  2.7e-06
+  kernelwright, messende Suche                      0.730   0.728-0.732     1.297   1.722x (1.713-1.731)  2.65x  2.4e-06
+  kernelwright ohne Suche                           1.171   1.168-1.174     1.707   1.073x (1.067-1.076)  1.65x  2.7e-06
+  Inductor max-autotune, channels_last              1.257   1.247-1.264     1.517   1.000x (1.000-1.000)  1.54x  2.7e-06
+  Inductor max-autotune                             1.262   1.253-1.271     1.515   0.996x (0.990-1.001)  1.53x  2.7e-06
+  Inductor max-autotune, freezing, channels_last    1.267   1.258-1.278     1.525   0.992x (0.987-0.994)  1.52x  2.7e-06
+  Inductor max-autotune, freezing                   1.268   1.259-1.275     1.522   0.991x (0.986-0.995)  1.52x  2.7e-06
+  Inductor reduce-overhead                          1.450   1.445-1.456     1.796   0.867x (0.863-0.869)  1.33x  2.7e-06
+  Inductor                                          1.450   1.443-1.461     1.803   0.864x (0.860-0.868)  1.33x  2.7e-06
+  Eager                                             1.932   1.916-1.947     2.206   0.650x (0.647-0.653)  1.00x  2.7e-06
+  Eager, channels_last                              1.940   1.930-1.951     2.222   0.648x (0.644-0.650)  1.00x  2.8e-06
+  Rauschen 1.0003 (0.9995-1.0012), Taktprobe 0.339 ms, 0.334-0.457
+  Urteil: schneller als 'Inductor max-autotune, channels_last', 1.744x (1.738-1.751), Rauschband 0.0012
+  Einzelner Aufruf: 1.179x (1.171-1.192) gegen 'Inductor max-autotune'
+  Erster Aufruf, Median aus 3 Prozessen; in Klammern der zweite und ab dem sechsten
+    Inductor max-autotune            nie uebersetzt   2.75 s (5.4 und 1.6 ms)    System-Cache warm   2.46 s (5.2 und 2.0 ms)
+    kernelwright, gelernte Suche     nie uebersetzt   2.05 s (4.1 und 1.7 ms)    System-Cache warm   0.98 s (4.1 und 2.0 ms)
+  Suche learned  79 Kernel, 395 Plaene, 4.1 s
+  Suche measured 79 Kernel, 4347 Plaene, 35.9 s
   Fehlerschranke 5.5e-06 gegen f64; {'Graphen': 1, 'Kernelstarts je Aufruf': 99, 'davon ohne gefundenen Plan': 0, 'kopierte Eingaben': 0, 'Vorbereitungen': 1}
   {"strom": "AC Power", "powermode": "0", "waerme": "Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded"}
   Verworfen wegen Stromwechsel: 0 Prozesse
 
-  Je Lauf 623 us in 99 Kernelstarts, Inductor 892 us in 185 Schritten
+  Je Lauf 584 us in 99 Kernelstarts, Inductor 894 us in 185 Schritten
     Starts      us Anteil   Inductor: Zahl Produkt danach   Kernel
-        3x    16.2   7.8%                7    12.9    1.7   49x1152 * 1152x192; mul add
-        2x    14.1   4.5%                5    10.5    2.4   196x672 * 672x112; div mul neg add
-        1x    25.4   4.1%                1    15.6   21.4   12544x16 * 16x96, Ausgabe 1x114x114x96; mul add neg exp div
-        1x    21.6   3.5%                1    12.8    4.2   49x320 * 320x1280
-        1x    20.8   3.3%                1     9.9    1.3   196x480 * 480x112; mul neg add
-        2x    10.4   3.3%                5     7.5    2.0   196x480 * 480x80; div mul neg add
-        2x     8.6   2.8%                5    10.5    2.4   196x112 * 112x672, Ausgabe 1x18x18x672; mul add neg exp div
-        1x    16.5   2.6%                1    20.4    1.4   49x1152 * 1152x320; mul add
-        1x    16.4   2.6%                1    11.7    6.2   Faltung 32x3x3x3 auf 112x112, Ausgabe 1x114x114x32; mul neg add exp div
-        1x    15.9   2.5%                2     1.6    3.6   1x8 * 8x32, Ausgabe 1x32x112x112; mul add neg exp div
-  Langsamer als Inductors Produkt allein: 30 Kernel, zusammen 124 us je Lauf
+        3x    16.4   8.4%                7    12.9    1.7   49x1152 * 1152x192; mul add
+        2x    14.1   4.8%                5    10.5    2.4   196x672 * 672x112; div mul neg add
+        1x    27.0   4.6%                1    15.6   21.2   12544x16 * 16x96, Ausgabe 1x114x114x96; mul add neg exp div
+        2x    10.4   3.6%                5     7.5    2.0   196x480 * 480x80; div mul neg add
+        2x     8.6   2.9%                5    10.5    2.4   196x112 * 112x672, Ausgabe 1x18x18x672; mul add neg exp div
+        1x    17.2   2.9%                1    20.6    1.4   49x1152 * 1152x320; mul add
+        1x    16.4   2.8%                1    11.7    6.1   Faltung 32x3x3x3 auf 112x112, Ausgabe 1x114x114x32; mul neg add exp div
+        1x    15.9   2.7%                2     1.6    3.6   1x8 * 8x32, Ausgabe 1x32x112x112; mul add neg exp div
+        2x     7.3   2.5%                2    15.0    9.3   Faltung 672x1x5x5 auf 14x14
+        1x    14.2   2.4%                1    19.1   15.7   Faltung 96x1x3x3 auf 56x56
+  Langsamer als Inductors Produkt allein: 27 Kernel, zusammen 101 us je Lauf
         1x    15.9 statt    1.6 us,    14 us je Lauf   1x8 * 8x32, Ausgabe 1x32x112x112; mul add neg exp div
-        1x    20.8 statt    9.9 us,    11 us je Lauf   196x480 * 480x112; mul neg add
-        1x    25.4 statt   15.6 us,    10 us je Lauf   12544x16 * 16x96, Ausgabe 1x114x114x96; mul add neg exp div
-        3x    16.2 statt   12.9 us,    10 us je Lauf   49x1152 * 1152x192; mul add
-        1x    21.6 statt   12.8 us,     9 us je Lauf   49x320 * 320x1280
+        1x    27.0 statt   15.6 us,    11 us je Lauf   12544x16 * 16x96, Ausgabe 1x114x114x96; mul add neg exp div
+        3x    16.4 statt   12.9 us,    10 us je Lauf   49x1152 * 1152x192; mul add
+        1x     9.0 statt    1.7 us,     7 us je Lauf   1x6 * 6x144, Ausgabe 1x144x56x56; mul add neg exp div
+        2x    14.1 statt   10.5 us,     7 us je Lauf   196x672 * 672x112; div mul neg add
 
 gpt2_124m: 60 Proben aus 5 Prozessen; Gegner ist 'Inductor max-autotune, freezing'
                                                        ms         p25-p75  Latenz    gegen Inductor (95 %)  Eager   Fehler
-  kernelwright, messende Suche                      5.083   5.080-5.087     5.430   1.397x (1.396-1.399)  1.59x  1.8e-06
-  kernelwright, gelernte Suche                      5.400   5.396-5.405     5.743   1.315x (1.314-1.317)  1.49x  1.8e-06
-  Rauschen: kernelwright, gelernte Suche            5.402   5.395-5.406     5.744   1.314x (1.312-1.318)  1.49x 
-  kernelwright ohne Suche                           5.616   5.607-5.622     5.949   1.265x (1.262-1.270)  1.44x  1.8e-06
-  Inductor max-autotune, freezing                   7.101   7.096-7.110     7.407   1.000x (1.000-1.000)  1.14x  1.8e-06
-  Inductor                                          7.110   7.105-7.115     7.414   0.999x (0.999-0.999)  1.13x  1.8e-06
-  Inductor reduce-overhead                          7.110   7.103-7.116     7.418   0.999x (0.998-1.000)  1.13x  1.8e-06
-  Inductor max-autotune                             7.111   7.105-7.119     7.417   0.999x (0.998-1.000)  1.13x  1.8e-06
-  Eager                                             8.065   8.056-8.076     8.220   0.881x (0.879-0.882)  1.00x  1.8e-06
-  Rauschen 0.9999 (0.9990-1.0007), Taktprobe 0.339 ms, 0.336-0.460
-  Urteil: schneller als 'Inductor max-autotune, freezing', 1.315x (1.314-1.317), Rauschband 0.0010
-  Inductor                                        erster Aufruf   1.96 s, zweiter     7.77 ms, ab dem sechsten    7.45 ms
-  Inductor max-autotune                           erster Aufruf   1.97 s, zweiter     7.74 ms, ab dem sechsten    7.42 ms
-  kernelwright, gelernte Suche                    erster Aufruf   0.97 s, zweiter     6.09 ms, ab dem sechsten    5.76 ms
+  kernelwright, messende Suche                      5.085   5.082-5.088     5.427   1.396x (1.395-1.399)  1.59x  1.8e-06
+  kernelwright, gelernte Suche                      5.265   5.260-5.269     5.606   1.350x (1.348-1.353)  1.53x  1.8e-06
+  Rauschen: kernelwright, gelernte Suche            5.266   5.260-5.270     5.611   1.349x (1.347-1.353)  1.53x 
+  kernelwright ohne Suche                           5.609   5.604-5.613     5.941   1.267x (1.265-1.270)  1.44x  1.8e-06
+  Inductor max-autotune, freezing                   7.100   7.096-7.113     7.406   1.000x (1.000-1.000)  1.14x  1.8e-06
+  Inductor                                          7.108   7.100-7.124     7.406   0.999x (0.998-1.000)  1.13x  1.8e-06
+  Inductor reduce-overhead                          7.108   7.102-7.122     7.408   0.999x (0.998-1.000)  1.13x  1.8e-06
+  Inductor max-autotune                             7.109   7.101-7.126     7.410   0.999x (0.998-1.000)  1.13x  1.8e-06
+  Eager                                             8.063   8.051-8.077     8.216   0.881x (0.880-0.882)  1.00x  1.8e-06
+  Rauschen 0.9999 (0.9990-1.0006), Taktprobe 0.339 ms, 0.335-0.563
+  Urteil: schneller als 'Inductor max-autotune, freezing', 1.350x (1.348-1.353), Rauschband 0.0010
+  Einzelner Aufruf: 1.322x (1.319-1.324) gegen 'Inductor max-autotune, freezing'
+  Erster Aufruf, Median aus 3 Prozessen; in Klammern der zweite und ab dem sechsten
+    Inductor max-autotune            nie uebersetzt   2.09 s (7.9 und 7.1 ms)    System-Cache warm   1.99 s (7.7 und 7.4 ms)
+    kernelwright, gelernte Suche     nie uebersetzt   1.43 s (6.0 und 5.6 ms)    System-Cache warm   0.97 s (6.0 und 5.6 ms)
   Suche learned  27 Kernel, 135 Plaene, 2.2 s
-  Suche measured 27 Kernel, 962 Plaene, 18.5 s
+  Suche measured 27 Kernel, 917 Plaene, 17.5 s
   Fehlerschranke 3.6e-06 gegen f64; {'Graphen': 1, 'Kernelstarts je Aufruf': 111, 'davon ohne gefundenen Plan': 0, 'kopierte Eingaben': 0, 'Vorbereitungen': 0}
   {"strom": "AC Power", "powermode": "0", "waerme": "Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded"}
   Verworfen wegen Stromwechsel: 0 Prozesse
 
-  Je Lauf 5555 us in 111 Kernelstarts, Inductor 6924 us in 117 Schritten
+  Je Lauf 5000 us in 111 Kernelstarts, Inductor 6924 us in 117 Schritten
     Starts      us Anteil   Inductor: Zahl Produkt danach   Kernel
-        1x  1259.8  22.7%                1  2702.6    0.0   128x768 * 768x50257
-       10x   121.7  21.9%               24   101.2    7.8   128x3072 * 3072x768
-       11x    90.4  17.9%               24   101.2    7.8   128x768 * 768x3072; add mul tanh
-       12x    65.8  14.2%               12    74.7    0.7   128x768 * 768x2304; add
-       10x    52.0   9.4%               12    28.9    8.7   128x768 * 768x768
-        2x   125.3   4.5%               24   101.2    7.8   128x3072 * 3072x768; add
-       12x    10.5   2.3%                -       -      -   128x128 * 128x64 (12 mal)
-        2x    51.3   1.8%               12    28.9    8.7   128x768 * 768x768; add
-        1x    90.5   1.6%               24   101.2    7.8   128x768 * 768x3072; add mul tanh
-       12x     6.6   1.4%                -       -      -   128x64 * 64x128 (12 mal)
-  Langsamer als Inductors Produkt allein: 4 Kernel, zusammen 529 us je Lauf
-       10x    52.0 statt   28.9 us,   231 us je Lauf   128x768 * 768x768
-       10x   121.7 statt  101.2 us,   205 us je Lauf   128x3072 * 3072x768
-        2x   125.3 statt  101.2 us,    48 us je Lauf   128x3072 * 3072x768; add
-        2x    51.3 statt   28.9 us,    45 us je Lauf   128x768 * 768x768; add
+        1x  1260.4  25.2%                1  2704.3    0.0   128x768 * 768x50257
+       10x   107.7  21.5%               24   101.2    7.8   128x3072 * 3072x768
+       11x    90.6  19.9%               24   101.2    7.8   128x768 * 768x3072; add mul tanh
+       12x    65.8  15.8%               12    74.7    0.7   128x768 * 768x2304; add
+       10x    25.8   5.2%               12    28.8    8.7   128x768 * 768x768
+        2x   110.3   4.4%               24   101.2    7.8   128x3072 * 3072x768; add
+        1x    90.7   1.8%               24   101.2    7.8   128x768 * 768x3072; add mul tanh
+       12x     5.6   1.3%                -       -      -   128x64 * 64x128 (12 mal)
+       12x     5.2   1.3%                -       -      -   128x128 * 128x64 (12 mal)
+        2x    26.0   1.0%               12    28.8    8.7   128x768 * 768x768; add
+  Langsamer als Inductors Produkt allein: 2 Kernel, zusammen 83 us je Lauf
+       10x   107.7 statt  101.2 us,    65 us je Lauf   128x3072 * 3072x768
+        2x   110.3 statt  101.2 us,    18 us je Lauf   128x3072 * 3072x768; add
 
-mamba_130m: 60 Proben aus 5 Prozessen; Gegner ist 'Inductor'
+mamba_130m: 60 Proben aus 5 Prozessen; Gegner ist 'Inductor reduce-overhead'
                                                        ms         p25-p75  Latenz    gegen Inductor (95 %)  Eager   Fehler
-  kernelwright, messende Suche                     10.316  10.287-10.335   10.666   1.481x (1.478-1.484)  7.65x  6.0e-04
-  kernelwright, gelernte Suche                     10.492  10.476-10.511   10.841   1.456x (1.453-1.460)  7.52x  6.0e-04
-  Rauschen: kernelwright, gelernte Suche           10.496  10.477-10.514   10.843   1.455x (1.452-1.458)  7.51x 
-  kernelwright ohne Suche                          13.512  13.502-13.527   13.863   1.130x (1.128-1.132)  5.84x  5.6e-04
-  Inductor                                         15.269  15.241-15.310   15.463   1.000x (1.000-1.000)  5.17x  5.5e-04
-  Inductor max-autotune                            15.278  15.255-15.304   15.464   1.000x (0.999-1.001)  5.16x  5.5e-04
-  Inductor max-autotune, freezing                  15.280  15.261-15.299   15.473   1.000x (0.999-1.001)  5.16x  5.5e-04
-  Inductor reduce-overhead                         15.282  15.252-15.304   15.466   1.000x (0.999-1.001)  5.16x  5.5e-04
-  Eager                                            78.875  78.485-79.030   80.749   0.193x (0.193-0.196)  1.00x  5.9e-04
-  Rauschen 0.9996 (0.9984-1.0007), Taktprobe 0.340 ms, 0.335-0.460
-  Urteil: schneller als 'Inductor', 1.456x (1.453-1.460), Rauschband 0.0016
-  Inductor                                        erster Aufruf  25.47 s, zweiter    15.77 ms, ab dem sechsten   15.51 ms
-  Inductor max-autotune                           erster Aufruf  25.69 s, zweiter    15.77 ms, ab dem sechsten   15.50 ms
-  kernelwright, gelernte Suche                    erster Aufruf  20.33 s, zweiter    11.28 ms, ab dem sechsten   10.86 ms
-  Suche learned  40 Kernel, 200 Plaene, 3.3 s
-  Suche measured 40 Kernel, 2050 Plaene, 21.9 s
+  kernelwright, messende Suche                     10.247  10.234-10.262   10.598   1.491x (1.487-1.495)  7.71x  6.0e-04
+  kernelwright, gelernte Suche                     10.526  10.508-10.536   10.877   1.452x (1.449-1.454)  7.50x  6.0e-04
+  Rauschen: kernelwright, gelernte Suche           10.531  10.518-10.540   10.877   1.451x (1.448-1.455)  7.50x 
+  kernelwright ohne Suche                          13.512  13.501-13.521   13.858   1.130x (1.129-1.133)  5.84x  5.6e-04
+  Inductor reduce-overhead                         15.264  15.250-15.313   15.458   1.000x (1.000-1.000)  5.17x  5.5e-04
+  Inductor max-autotune, freezing                  15.269  15.249-15.312   15.460   1.000x (0.999-1.001)  5.17x  5.5e-04
+  Inductor                                         15.270  15.253-15.297   15.448   1.000x (0.999-1.001)  5.17x  5.5e-04
+  Inductor max-autotune                            15.276  15.261-15.311   15.453   1.000x (0.999-1.000)  5.17x  5.5e-04
+  Eager                                            78.963  78.754-79.358   80.874   0.194x (0.192-0.194)  1.00x  5.9e-04
+  Rauschen 0.9995 (0.9985-1.0002), Taktprobe 0.340 ms, 0.336-0.573
+  Urteil: schneller als 'Inductor reduce-overhead', 1.452x (1.449-1.454), Rauschband 0.0015
+  Einzelner Aufruf: 1.422x (1.417-1.424) gegen 'Inductor'
+  Erster Aufruf, Median aus 3 Prozessen; in Klammern der zweite und ab dem sechsten
+    Inductor max-autotune            nie uebersetzt  26.18 s (28.5 und 28.1 ms)  System-Cache warm  25.46 s (15.8 und 15.5 ms)
+    kernelwright, gelernte Suche     nie uebersetzt  20.65 s (23.6 und 23.2 ms)  System-Cache warm  20.29 s (11.3 und 10.9 ms)
+  Suche learned  40 Kernel, 200 Plaene, 3.2 s
+  Suche measured 40 Kernel, 1799 Plaene, 19.4 s
   Fehlerschranke 1.2e-03 gegen f64; {'Graphen': 1, 'Kernelstarts je Aufruf': 459, 'davon ohne gefundenen Plan': 0, 'kopierte Eingaben': 0, 'Vorbereitungen': 1}
   {"strom": "AC Power", "powermode": "0", "waerme": "Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded"}
   Verworfen wegen Stromwechsel: 0 Prozesse
 
-  Je Lauf 10116 us in 459 Kernelstarts, Inductor 14639 us in 626 Schritten
+  Je Lauf 9384 us in 459 Kernelstarts, Inductor 14644 us in 626 Schritten
     Starts      us Anteil   Inductor: Zahl Produkt danach   Kernel
-       24x    88.8  21.1%               24    98.3   11.0   128x768 * 768x3072
-       20x    74.0  14.6%               24    56.3    3.9   128x1536 * 1536x768
-        1x  1262.5  12.5%                1  2699.8    0.0   128x768 * 768x50280
-       23x    30.0   6.8%                -       -      -   ohne Produkt, Ausgabe 32x2x1536x16; mul add select
-       24x    24.9   5.9%                -       -      -   ohne Produkt, Ausgabe 32x1x1536x16; mul add
-       24x    19.3   4.6%                -       -      -   ohne Produkt, Ausgabe 32x1x1536x16; mul
-       24x    18.4   4.4%                -       -      -   ohne Produkt, Ausgabe 64x1x1536x16; mul exp add
-       23x    17.4   3.9%               24    42.3    5.8   1536x16 * 16x1 (128 mal); mul exp add select
-       24x    15.4   3.6%                -       -      -   ohne Produkt, Ausgabe 64x1x1536x16; mul exp
-       23x    15.2   3.5%                -       -      -   ohne Produkt, Ausgabe 16x2x1536x16; mul add select
-  Langsamer als Inductors Produkt allein: 3 Kernel, zusammen 560 us je Lauf
-       20x    74.0 statt   56.3 us,   354 us je Lauf   128x1536 * 1536x768
-       24x    10.9 statt    5.8 us,   122 us je Lauf   128x48 * 48x1536
-        4x    77.3 statt   56.3 us,    84 us je Lauf   128x1536 * 1536x768; add
+       24x    88.7  22.7%               24    98.3   11.0   128x768 * 768x3072
+        1x  1261.8  13.4%                1  2699.6    0.0   128x768 * 768x50280
+       20x    49.5  10.6%               24    56.4    3.8   128x1536 * 1536x768
+       23x    30.0   7.4%                -       -      -   ohne Produkt, Ausgabe 32x2x1536x16; mul add select
+       24x    24.9   6.4%                -       -      -   ohne Produkt, Ausgabe 32x1x1536x16; mul add
+       24x    18.9   4.8%                -       -      -   ohne Produkt, Ausgabe 32x1x1536x16; mul
+       24x    18.6   4.7%                -       -      -   ohne Produkt, Ausgabe 64x1x1536x16; mul exp add
+       23x    17.3   4.3%               24    42.6    5.8   1536x16 * 16x1 (128 mal); mul exp add select
+       24x    15.4   3.9%                -       -      -   ohne Produkt, Ausgabe 64x1x1536x16; mul exp
+       23x    15.1   3.7%                -       -      -   ohne Produkt, Ausgabe 16x2x1536x16; mul add select
+  Langsamer als Inductors Produkt allein: 0 Kernel, zusammen 0 us je Lauf
 
 Gegen den schnellsten Modus von Inductor: 4 Modelle schneller, 0 kein Unterschied, 0 langsamer
 Protokoll eingehalten
