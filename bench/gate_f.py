@@ -29,6 +29,8 @@ MODELS = ("resnet50", "efficientnet_b0", "gpt2_124m", "mamba_130m")
 PROCESSES, ROUNDS, SAMPLE = 5, 12, 0.03
 # Frische Prozesse je System fuer die Zeit bis zum ersten Ergebnis.
 COLD = 3
+# So viele Prozesse duerfen je Modell verworfen werden, weil der Strom gewechselt hat.
+DISCARDS = 3
 
 AUTOTUNE = {"max_autotune": True, "coordinate_descent_tuning": True}
 
@@ -47,6 +49,7 @@ SYSTEMS = {
     "Inductor max-autotune": ({"mode": "max-autotune"}, False),
     "Inductor max-autotune, freezing": ({"options": AUTOTUNE | {"freezing": True}}, False),
     "Inductor max-autotune, channels_last": ({"mode": "max-autotune"}, True),
+    "Inductor max-autotune, freezing, channels_last": ({"options": AUTOTUNE | {"freezing": True}}, True),
     "kernelwright ohne Suche": ({"backend": "kernelwright", "options": {"freezing": True}}, False),
     # Das Hauptergebnis, festgelegt vor der Messung: die ganze Kette mit gelerntem Kostenmodell.
     OURS: ({"backend": "kernelwright", "options": plans("learned")}, False),
@@ -57,13 +60,24 @@ COLD_SYSTEMS = ("Inductor", "Inductor max-autotune", OURS)
 AGAIN = "Rauschen: " + OURS
 
 
+def pmset(*args):
+    return subprocess.run(["pmset", "-g", *args], capture_output=True, text=True).stdout.splitlines()
+
+
+def source():
+    return pmset("batt")[0].split("'")[1]
+
+
 def power():
     """Was sich ohne Administratorrechte ueber den Zustand des Rechners sagen laesst."""
-    def lines(*args):
-        return subprocess.run(["pmset", "-g", *args], capture_output=True, text=True).stdout.splitlines()
-    mode = [x.split()[-1] for x in lines() if "powermode" in x]
-    return {"strom": lines("batt")[0].split("'")[1], "powermode": mode[0] if mode else "?",
-            "waerme": " ".join(x.strip() for x in lines("therm") if x.strip())}
+    mode = [x.split()[-1] for x in pmset() if "powermode" in x]
+    return {"strom": source(), "powermode": mode[0] if mode else "?",
+            "waerme": " ".join(x.strip() for x in pmset("therm") if x.strip())}
+
+
+def plugged(run):
+    """Hing der Rechner vor, in und nach jeder Runde am Netzteil?"""
+    return all("AC" in x for x in (run["vorher"]["strom"], *run["Strom je Runde"], run["nachher"]["strom"]))
 
 
 # --- Prozesse, die messen
@@ -119,7 +133,7 @@ def steady(name, seed):
     order = random.Random(int(seed))
     systems = [s for s in SYSTEMS]
     model, inputs, runs = build(name, order.sample(systems, len(systems)))
-    report = {"vorher": power(), "Fehler": {}, "ms": {}, "Latenz ms": {}, "Taktprobe ms": []}
+    report = {"vorher": power(), "Fehler": {}, "ms": {}, "Latenz ms": {}, "Taktprobe ms": [], "Strom je Runde": []}
     with torch.no_grad():
         double = [tuple(a.double() if a.is_floating_point() else a for a in x) for x in inputs]
         exact = copy.deepcopy(model).double()
@@ -135,10 +149,13 @@ def steady(name, seed):
             if kw.counters:
                 report.setdefault("Zaehler", {})[system] = dict(kw.counters)
         # Dasselbe Mass wie in Gate B: hoechstens doppelt so ungenau wie Eager.
-        limit = 2 * max(cpu, report["Fehler"]["Eager"])
+        limit = report["Schranke"] = 2 * max(cpu, report["Fehler"]["Eager"])
         wrong = {s: e for s, e in report["Fehler"].items() if not e <= limit}
         if wrong:
             sys.exit(f"{name}: Ausgaben falsch, Schranke {limit:.1e}: {wrong}")
+        missing = {s: n for s, c in report["Zaehler"].items() if (n := c.get("davon ohne gefundenen Plan"))}
+        if missing:
+            sys.exit(f"{name}: Kernel ohne Plan: {missing}")
         del exact, double
         runs[AGAIN] = runs[OURS]
         probe = torch.rand(1024, 1024, device="mps")
@@ -159,6 +176,7 @@ def steady(name, seed):
             repeats[system] = max(3, round(SAMPLE * 1e3 / sample(run, x, 10)))
             report["ms"][system], report["Latenz ms"][system] = [], []
         for _ in range(ROUNDS):
+            report["Strom je Runde"].append(source())
             report["Taktprobe ms"].append(sample(torch.mm, [(probe, probe)] * 3, 20))
             for system in order.sample(list(runs), len(runs)):
                 run, x = runs[system]
@@ -235,20 +253,27 @@ def main():
                     env = {"TORCHINDUCTOR_CACHE_DIR": folder}
                     out[name]["kalt"][system].append(finish(child("cold", name, system, env=env)))
         say(f"{name}: Laufzeit")
-        out[name]["laeufe"] = []
-        for first in range(0, PROCESSES, 3):
+        good, bad = out[name]["laeufe"], out[name]["verworfen"] = [], []
+        seed = 0
+        while (missing := PROCESSES - len(good)) > 0 and len(bad) <= DISCARDS:
             # Kompilieren duerfen drei zugleich, messen nur einer, und erst wenn alle fertig sind.
-            workers = [child("steady", name, seed) for seed in range(first, min(first + 3, PROCESSES))]
+            workers = [child("steady", name, seed + i) for i in range(min(3, missing))]
+            seed += len(workers)
             for w in workers:
                 if w.stdout.readline().strip() != "bereit":
                     finish(w)
-            out[name]["laeufe"] += [finish(w, "\n") for w in workers]
+            for run in [finish(w, "\n") for w in workers]:
+                # Entscheidet allein der Strom, nie das Ergebnis; auch Verworfenes bleibt in den Rohdaten.
+                (good if plugged(run) else bad).append(run)
+            if bad:
+                say(f"{name}: {len(bad)} Prozesse verworfen, Strom gewechselt")
         say(f"{name}: Kernel")
         out[name]["kernel"] = kernels(name, ROOT / f"bench/graphs_f/{name}.txt")
         RAW.write_text(json.dumps(out))
         table(out, name)
         costly(out[name]["kernel"])
     say("fertig")
+    return summary(out)
 
 
 # --- Auswertung
@@ -267,6 +292,51 @@ def pooled(samples):
     return statistics.median(x for p in samples for x in p)
 
 
+def against_rival(out, name):
+    """Schnellster Modus von Inductor und je Runde das Verhaeltnis seiner Zeit zu unserer."""
+    runs = out[name]["laeufe"]
+    middle = {s: pooled([r["ms"][s] for r in runs]) for s in runs[0]["ms"] if s.startswith("Inductor")}
+    rival = min(middle, key=middle.get)
+    return rival, [[a / b for a, b in zip(r["ms"][rival], r["ms"][OURS])] for r in runs]
+
+
+def verdict(out, name):
+    """Text und +1, 0, -1. Ein Unterschied zaehlt erst, wenn das ganze Intervall ausserhalb des
+    Rauschens liegt, also weiter von 1 weg als das Intervall zweier gleicher Programme."""
+    runs = out[name]["laeufe"]
+    rival, ratios = against_rival(out, name)
+    band = max(abs(x - 1) for x in interval([[a / b for a, b in zip(r["ms"][OURS], r["ms"][AGAIN])] for r in runs], pooled))
+    low, high = interval(ratios, pooled)
+    sign = 1 if low > 1 + band else -1 if high < 1 - band else 0
+    word = {1: "schneller als", -1: "langsamer als", 0: "kein Unterschied zu"}[sign]
+    warn = "; UEBER 2x: Messfehler ausschliessen" if pooled(ratios) > 2 else ""
+    return f"{word} '{rival}', {pooled(ratios):.3f}x ({low:.3f}-{high:.3f}), Rauschband {band:.4f}{warn}", sign
+
+
+def protocol(out):
+    """Verstoesse gegen das Protokoll aus docs/auftrag.md."""
+    for name in MODELS:
+        runs = out[name]["laeufe"]
+        if len(runs) < 5 or min(sum(len(r["ms"][s]) for r in runs) for s in runs[0]["ms"]) < 50:
+            yield f"{name}: weniger als 5 Prozesse oder 50 Proben"
+        for r in runs:
+            if not plugged(r):
+                yield f"{name}: nicht am Netzteil"
+            if missing := set(r["ms"]) - {AGAIN} - set(r["Fehler"]):
+                yield f"{name}: Ausgaben ungeprueft: {missing}"
+            if any(not e <= r["Schranke"] for e in r["Fehler"].values()):
+                yield f"{name}: Ausgaben ausserhalb der Schranke"
+
+
+def summary(out):
+    signs = [verdict(out, m)[1] for m in MODELS]
+    print(f"\nGegen den schnellsten Modus von Inductor: {signs.count(1)} Modelle schneller, {signs.count(0)} kein Unterschied, {signs.count(-1)} langsamer")
+    broken = sorted(set(protocol(out)))
+    print("\n".join(broken) or "Protokoll eingehalten")
+    print("GATE F " + ("VERFEHLT" if broken else "ERFUELLT"))
+    return not broken
+
+
 def table(out, name):
     runs = out[name]["laeufe"]
     ms = {s: [r["ms"][s] for r in runs] for s in runs[0]["ms"]}
@@ -275,7 +345,7 @@ def table(out, name):
     eager = min((s for s in middle if s.startswith("Eager")), key=middle.get)
     n = sum(map(len, ms[OURS]))
     print(f"\n{name}: {n} Proben aus {len(runs)} Prozessen; Gegner ist '{rival}'")
-    print(f"  {'':<42} {'ms':>7} {'p25-p75':>15} {'Latenz':>7} {'gegen Inductor (95 %)':>24} {'Eager':>6} {'Fehler':>8}")
+    print(f"  {'':<47} {'ms':>7} {'p25-p75':>15} {'Latenz':>7} {'gegen Inductor (95 %)':>24} {'Eager':>6} {'Fehler':>8}")
     for s in sorted(middle, key=middle.get):
         # Je Runde ein Verhaeltnis: Was den ganzen Rechner bremst, kuerzt sich heraus.
         ratios = [[r / t for r, t in zip(a, b)] for a, b in zip(ms[rival], ms[s])]
@@ -283,28 +353,31 @@ def table(out, name):
         q = statistics.quantiles([x for p in ms[s] for x in p], n=4)
         late = pooled([r["Latenz ms"][s] for r in runs])
         errors = max(r["Fehler"].get(s, 0) for r in runs)
-        print(f"  {s:<42} {middle[s]:>7.3f} {q[0]:>7.3f}-{q[2]:<7.3f} {late:>7.3f} "
+        print(f"  {s:<47} {middle[s]:>7.3f} {q[0]:>7.3f}-{q[2]:<7.3f} {late:>7.3f} "
               f"{pooled(ratios):>7.3f}x ({low:.3f}-{high:.3f}) {middle[eager] / middle[s]:>5.2f}x "
               + (f"{errors:>8.1e}" if errors else ""))
     noise = [[a / b for a, b in zip(x, y)] for x, y in zip(ms[OURS], ms[AGAIN])]
     print("  Rauschen {:.4f} ({:.4f}-{:.4f}), Taktprobe {:.3f} ms, {:.3f}-{:.3f}".format(
         pooled(noise), *interval(noise, pooled), *(f(x for r in runs for x in r["Taktprobe ms"]) for f in (statistics.median, min, max))))
+    print(f"  Urteil: {verdict(out, name)[0]}")
     for s, all_times in out[name]["kalt"].items():
         first, second = (statistics.median(t[i] for t in all_times) for i in (0, 1))
         settled = statistics.median(statistics.median(t[5:]) for t in all_times)
-        print(f"  {s:<42} erster Aufruf {first:>6.2f} s, zweiter {second * 1e3:>8.2f} ms, ab dem sechsten {settled * 1e3:>7.2f} ms")
+        print(f"  {s:<47} erster Aufruf {first:>6.2f} s, zweiter {second * 1e3:>8.2f} ms, ab dem sechsten {settled * 1e3:>7.2f} ms")
     for kind in ("learned", "measured"):
         found = out["suche"][kind][name]
         print(f"  Suche {kind:<8} {found['Kernel']} Kernel, {found['Plaene']} Plaene, {found['s']:.1f} s")
+    print(f"  Fehlerschranke {min(r['Schranke'] for r in runs):.1e} gegen f64; {runs[0]['Zaehler'][OURS]}")
     states = {json.dumps(r[k], ensure_ascii=False) for r in runs for k in ("vorher", "nachher")}
     print("  " + "; ".join(states))
+    print(f"  Verworfen wegen Stromwechsel: {len(out[name]['verworfen'])} Prozesse")
 
 
 def ours_as_rows(kernels):
     """(Name, (Multiplikationen, Gewichte) oder None, Starts, Mikrosekunden je Start) je Kernel."""
     silent = ("input", "const", "reshape", "expand", "permute", "slice", "pad", "window")
     for starts, _, us, _, problem in kernels:
-        shapes, work, name, parts = {}, None, "", {}
+        shapes, work, name, parts, made = {}, None, "", {}, 0
         for line in problem.split("|"):
             m = re.match(r"%(\d+) = ([\w.]+) ?(.*) : \w+\[(.*)\]$", line)
             if not m:
@@ -314,14 +387,16 @@ def ours_as_rows(kernels):
             a, b, *_ = [shapes[x] for x in re.findall(r"%(\d+)", rest)] + [[], []]
             if op == "matmul":
                 work = math.prod(shape) * a[-1], math.prod(b)
-                many = math.prod(shape[:-2])
+                many, made = math.prod(shape[:-2]), math.prod(shape)
                 name = f"{a[-2]}x{a[-1]} * {b[-2]}x{b[-1]}" + (f" ({many} mal)" if many > 1 else "")
             elif op == "conv2d":
                 work = math.prod(shape) * math.prod(b[1:]), math.prod(b)
-                name = f"Faltung {'x'.join(map(str, b))} auf {shape[2]}x{shape[3]}"
+                name, made = f"Faltung {'x'.join(map(str, b))} auf {shape[2]}x{shape[3]}", math.prod(shape)
             elif op not in silent:
                 parts[op] = None
-        name = name or f"ohne Produkt, Ausgabe {'x'.join(map(str, shape))}"
+        size = f"Ausgabe {'x'.join(map(str, shape))}"
+        # Ein kleines Produkt kann mitten in einem viel groesseren Kernel stecken.
+        name = f"ohne Produkt, {size}" if not name else name if math.prod(shape) == made else f"{name}, {size}"
         yield f"{name}; {' '.join(parts)}".removesuffix("; "), work, starts, us
 
 
@@ -347,7 +422,8 @@ def theirs_by_work(steps):
 
 
 def costly(kernels):
-    """Die zehn teuersten Kernel je Lauf, daneben die Schritte von Inductor mit gleich viel Arbeit."""
+    """Die zehn teuersten Kernel je Lauf, daneben die Schritte von Inductor mit gleich viel Arbeit. Beides
+    ist reine GPU-Zeit, jeder Kernel allein."""
     rows = sorted(ours_as_rows(kernels["kernelwright"]), key=lambda r: -r[2] * r[3])
     total = sum(r[2] * r[3] for r in rows)
     theirs = theirs_by_work(kernels["Inductor"])
@@ -358,17 +434,25 @@ def costly(kernels):
         n, product, after = theirs.get(work, (0, 0.0, 0.0))
         other = f"{n:>4} {product / n:>7.1f} {after / n:>6.1f}" if n else f"{'-':>4} {'-':>7} {'-':>6}"
         print(f"  {starts:>7}x {us:>7.1f} {starts * us / total:>6.1%}             {other}   {name[:100]}")
+    # Streng gegen uns: unser Kernel samt allem, was darin steckt, gegen Inductors Produkt allein.
+    lost = [(starts * (us - theirs[work][1] / theirs[work][0]), us, theirs[work][1] / theirs[work][0], starts, name)
+            for name, work, starts, us in rows if work in theirs]
+    lost = sorted((x for x in lost if x[0] > 0), reverse=True)
+    print(f"  Langsamer als Inductors Produkt allein: {len(lost)} Kernel, zusammen {sum(x[0] for x in lost):.0f} us je Lauf")
+    for total_us, us, other, starts, name in lost[:5]:
+        print(f"  {starts:>7}x {us:>7.1f} statt {other:>6.1f} us, {total_us:>5.0f} us je Lauf   {name[:90]}")
 
 
 if __name__ == "__main__":
     match sys.argv[1:]:
         case []:
-            main()
+            sys.exit(not main())
         case ["bericht"]:
             data = json.loads(RAW.read_text())
             for m in MODELS:
                 table(data, m)
                 costly(data[m]["kernel"])
+            sys.exit(not summary(data))
         case ["cold", name, system]:
             cold(name, system)
         case ["steady", name, seed]:
