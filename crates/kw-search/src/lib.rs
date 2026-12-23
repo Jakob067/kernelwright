@@ -7,7 +7,7 @@ mod measure;
 mod space;
 
 pub use beam::{Candidate, Limits, SearchError, Variant, search};
-pub use bench::{Bench, Duel, duel, index_limit, tune, values};
+pub use bench::{Bench, Duel, FINALISTS, ROUGH, confirm, duel, index_limit, ratio, tune, values};
 pub use db::{Db, Record, parse_steps, steps_text};
 pub use measure::{Stopwatch, median, median_interval, quantile};
 pub use space::{Step, kernel, random, replay, steps};

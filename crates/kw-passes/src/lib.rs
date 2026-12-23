@@ -15,7 +15,7 @@ mod program;
 mod region;
 mod schedule;
 
-pub use cost::estimate;
+pub use cost::{Estimate, estimate};
 pub use problem::{Problem, ProblemError};
 pub use program::{LowerError, MAX_THREADS, Options, lower, lower_fixed, lower_planned};
 pub use schedule::Schedule;

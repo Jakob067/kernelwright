@@ -4,6 +4,7 @@ use kw_interp::{Platform, Tensor, run_program};
 use kw_ir::Graph;
 use kw_ir::loops::{Program, parse_kernel};
 use kw_passes::{Options, Problem, lower_planned};
+use kw_search::replay;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -78,10 +79,13 @@ impl Lowering {
             if !self.random {
                 return plan.clone();
             }
-            kw_search::random(p).unwrap_or_else(|e| {
-                failed = Some(format!("{e}\n{p}"));
-                plan.clone()
-            })
+            match kw_search::random(p, 0) {
+                Ok(steps) => replay(&steps),
+                Err(e) => {
+                    failed = Some(format!("{e}\n{p}"));
+                    plan.clone()
+                }
+            }
         };
         let program = lower_planned(g, &fixed, self.options, &mut planner);
         failed.map_or_else(

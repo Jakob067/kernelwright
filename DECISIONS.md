@@ -126,3 +126,9 @@ NaN muss auf NaN treffen, Inf auf gleiches Inf. Elemente, deren Vergleich/Overfl
 **D52 Reduktion über mehrere SIMD-Gruppen (`teilen`) als Akkumulator, den eine Simd-Schleife trägt.** Alternative: Speicher der Threadgruppe als eigener Puffer in der IR, mit eigenen Regeln für Initialisierung und Wettläufe. So bleibt er ein Detail des Codegens: Teilergebnis ablegen, Barriere, Spur i liest das der Gruppe i, dann derselbe Baum wie zwischen Spuren. Mehrere Simd-Schleifen in einer Gruppe sind damit Phasen (Softmax: Maximum, Summe, Ausgabe). Grenze: 32 SIMD-Gruppen, eine Threadgruppe je Ergebnis. Messung: Summe über 1 Mio. f32 317 -> 56 µs, Softmax über 4 x 50257 Werte 193 -> 6,9 µs. Löst den schlimmsten Teil von D22; das feste Regelwerk benutzt es noch nicht.
 
 **D53 Die Suche bewertet Verhältnisse zum Regelwerk aus derselben Runde, keine Sekunden.** Zwischen zwei Messungen wird kompiliert, danach läuft die GPU mit anderem Takt; dieselbe Variante brauchte 12,99 und 25,2 µs. Jede Messung enthält deshalb das Regelwerk, verglichen wird je Runde. Preis: eine zusätzliche Variante je Messung.
+
+**D54 Kostenmodell: Gradient Boosting (Friedman 2001) auf 31 Merkmalen, eigene Implementierung.** Zielgröße ist das logarithmierte Verhältnis zum Regelwerk derselben Aufgabe. Eine Bibliothek brächte eine große Abhängigkeit für 200 Zeilen. Gelernt wird bei jedem Aufruf aus der Messdatenbank (0,6 s); eine Modelldatei könnte veralten.
+
+**D55 Teilung für E: ein Modell je (Netze, Familie), beides beim Lernen verboten.** Familie ist die Menge der Rechenoperationen ohne Shapes und Attribute, festgelegt vor dem ersten Ergebnis. Zusätzlich berichtet: Teilung nach der prägenden Operation.
+
+**D56 Budget für E: vier Pläne und das Regelwerk, grob gemessen.** Damit sind es sowohl nach Varianten als auch nach Proben mehr als 10x weniger Messungen als in D.

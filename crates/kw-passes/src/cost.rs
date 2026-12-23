@@ -78,8 +78,33 @@ fn walk(k: &Kernel, body: &[Stmt], n: Times, f: &mut impl FnMut(&Stmt, Times)) {
     }
 }
 
-/// Geschaetzte Laufzeit in Sekunden: Start + max(Rechnen, Speicher).
+/// Geschaetzte Laufzeit in Sekunden.
 pub fn estimate(k: &Kernel) -> f64 {
+    Estimate::of(k).seconds()
+}
+
+/// Woraus sich die Schaetzung zusammensetzt.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Estimate {
+    /// Rechenschritte aller Threads, ohne Kacheln.
+    pub steps: f64,
+    /// Sekunden fuer Rechnen und fuer Speicherzugriffe.
+    pub compute: f64,
+    pub memory: f64,
+}
+
+impl Estimate {
+    /// Start + max(Rechnen, Speicher).
+    pub fn seconds(&self) -> f64 {
+        LAUNCH + self.compute.max(self.memory)
+    }
+
+    pub fn of(k: &Kernel) -> Self {
+        measure(k)
+    }
+}
+
+fn measure(k: &Kernel) -> Estimate {
     let mut steps = 0.0;
     let mut tiles = 0.0;
     // Mehrfach gelesene Elemente liegen beim zweiten Mal im Cache.
@@ -129,7 +154,11 @@ pub fn estimate(k: &Kernel) -> f64 {
         .sum();
     let compute = tiles + steps / (threads.min(THREADS) * STEPS);
     let near = bytes.min(CACHE);
-    LAUNCH + compute.max(near / CACHE_BANDWIDTH + (bytes - near) / BANDWIDTH)
+    Estimate {
+        steps,
+        compute,
+        memory: near / CACHE_BANDWIDTH + (bytes - near) / BANDWIDTH,
+    }
 }
 
 /// Schritte fuer Divisionen und Reste im Index; Additionen gehen im Speicherzugriff auf.

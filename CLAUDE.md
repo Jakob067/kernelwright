@@ -34,6 +34,9 @@ target/release/kw show SEED                      # Zufallsfall ausgeben; `kw` al
 target/release/kw profile SEED|DATEI             # GPU-Zeit je Kernelstart gegen das Kostenmodell; --fixed N,A..B, --skip PASS
 target/release/kw search bench/graphs/*.txt      # besten Plan je Kernel suchen, Ergebnis in bench/results/search.txt (5 min, Rechner in Ruhe lassen)
 target/release/kw plans bench/graphs/*.txt       # Gate D: Funde abspielen, nachmessen, pruefen (55 s)
+target/release/kw guided bench/graphs/*.txt      # Gate E: Kostenmodell gegen messende Suche, Zufall, Schaetzung (2,5 min)
+target/release/kw learn bench/graphs/*.txt       # Kreuzvalidierung und Ablation des Kostenmodells ohne GPU (24 s)
+target/release/kw search DATEI --db NEU --learn bench/results/search.txt   # Suche mit Kostenmodell, vier Messungen je Kernel
 target/release/kw kernels SEED|DATEI             # Schleifen-IR und Metal-Quelltext eines Falls
 target/release/kw replay --against metal DATEI   # Fall auf der GPU; --against loops ohne GPU
 uv pip install --python .venv/bin/python -r bench/probes/requirements.txt   # zusaetzlich fuer capture.py
@@ -46,6 +49,6 @@ docs/design/check.sh                             # IR-Entwurf prüfen, Stufen dr
 ```
 
 ## Architektur
-`kw-ir` (Graph-IR und `loops`, je mit Verifier und Text) <- `kw-interp` (`eval` rechnet, `bounds` leitet Toleranzen her, `run_program` fuehrt die Schleifen-IR sequenziell aus). `kw-passes` (Graph -> Schleifen-IR) -> `kw-codegen` (MSL) -> `kw-runtime` (Trait `Backend`, Metal, Cache; `unsafe` nur hier und in kw-python). `kw-search` sucht je Kernel (`kw-passes::Problem`) den schnellsten Plan (`Schedule`) und misst dafuer; `bench/graphs/` haelt die Graphen der Entwicklungsmodelle. `kw-cli` vergleicht den Interpreter mit torch, Schleifen-IR oder GPU (Generator, Shrinker, Mutanten, Randwerte). `kw-python` baut Graphen aus FX (`python/kernelwright/ops.py`, Tabelle ATen -> Graph-IR) und haengt die Kernel an den Befehlspuffer von PyTorch (`src/mps.rs`). `tests/oracle.py` ist absichtlich unabhaengig vom Rust-Code. Fuzz-Funde landen verkleinert in `tests/cases/`.
+`kw-ir` (Graph-IR und `loops`, je mit Verifier und Text) <- `kw-interp` (`eval` rechnet, `bounds` leitet Toleranzen her, `run_program` fuehrt die Schleifen-IR sequenziell aus). `kw-passes` (Graph -> Schleifen-IR) -> `kw-codegen` (MSL) -> `kw-runtime` (Trait `Backend`, Metal, Cache; `unsafe` nur hier und in kw-python). `kw-search` sucht je Kernel (`kw-passes::Problem`) den schnellsten Plan (`Schedule`) und misst dafuer; `bench/graphs/` haelt die Graphen der Korpusmodelle. `kw-cost` lernt aus der Messdatenbank, welcher Plan schnell ist, und ersetzt in der Suche die Messung. `kw-cli` vergleicht den Interpreter mit torch, Schleifen-IR oder GPU (Generator, Shrinker, Mutanten, Randwerte). `kw-python` baut Graphen aus FX (`python/kernelwright/ops.py`, Tabelle ATen -> Graph-IR) und haengt die Kernel an den Befehlspuffer von PyTorch (`src/mps.rs`). `tests/oracle.py` ist absichtlich unabhaengig vom Rust-Code. Fuzz-Funde landen verkleinert in `tests/cases/`.
 
 Kernidee der Schleifen-IR: Semantik ist die sequenzielle Ausführung; `Exec` (Group/Thread/Seq/Unroll/Vector) ist nur eine Abbildung. Code: `crates/kw-ir/src/loops/`, Entwurf: `docs/design/00-ir.md`.

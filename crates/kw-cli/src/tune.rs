@@ -3,6 +3,7 @@
 use crate::case::Case;
 use crate::check::{Reference, Stats};
 use crate::gpu::execute;
+use crate::guided::Guide;
 use crate::model::Model;
 use kw_interp::{Platform, Tensor};
 use kw_ir::Ty;
@@ -18,19 +19,20 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 /// So viele Differenztests gleichzeitig; ein grosser braucht rund 1 GB.
 const CHECKERS: usize = 5;
 
 /// Geraet und System; Messungen von anderen gelten hier nicht.
-fn platform(device: &Metal) -> Result<String, String> {
+pub(crate) fn platform(device: &Metal) -> Result<String, String> {
     let out = Command::new("sw_vers").arg("-productVersion").output();
     let out = out.map_err(|e| format!("sw_vers: {e}"))?;
     let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     Ok(format!("{}, macOS {version}", device.name()))
 }
 
-fn load(db: &Path, platform: &str) -> Result<Db, String> {
+pub(crate) fn load(db: &Path, platform: &str) -> Result<Db, String> {
     let name = db.display();
     if !db.exists() {
         return Ok(Db::new(platform.to_owned()));
@@ -51,22 +53,51 @@ fn save(db: &Db, to: &Path) -> Result<(), String> {
     done.map_err(|e| format!("{}: {e}", to.display()))
 }
 
+/// Wie `search` zu seinen Plaenen kommt.
+pub enum Method<'a> {
+    /// Jeden Plan messen.
+    Measure,
+    /// Aus dieser Datenbank lernen und nur die besten Vorschlaege messen.
+    Learn(&'a Path),
+}
+
 /// Sucht fuer jeden Kernel der Modelle einen Plan, sofern die Datenbank noch keinen kennt.
-pub fn search(files: &[String], path: &Path, limits: Limits) -> Result<(), String> {
+pub fn search(files: &[String], path: &Path, method: Method) -> Result<(), String> {
     let device = Metal::new().map_err(|e| e.to_string())?;
-    let mut db = load(path, &platform(&device)?)?;
-    for file in files {
+    let platform = platform(&device)?;
+    let mut db = load(path, &platform)?;
+    let models = files.iter().map(|f| Model::read(f)?.problems());
+    let models: Vec<Vec<(Problem, usize)>> = models.collect::<Result<_, _>>()?;
+    let guide = match method {
+        Method::Measure => None,
+        Method::Learn(from) => {
+            let start = Instant::now();
+            let known = load(from, &platform)?;
+            let targets = models.iter().flatten().map(|(p, _)| p);
+            let guide = Guide::new(&known, targets)?;
+            let seconds = start.elapsed().as_secs_f64();
+            println!("aus {} Kerneln gelernt in {seconds:.1} s", guide.kernels);
+            Some(guide)
+        }
+    };
+    for (file, problems) in files.iter().zip(models) {
         println!("# {file}");
-        for (p, _) in Model::read(file)?.problems()? {
+        let start = Instant::now();
+        let (mut kernels, mut plans) = (0, 0);
+        for (p, _) in problems {
             if db.get(&p).is_some() {
                 continue;
             }
-            let r = tune(&device, &p, limits).map_err(|e| format!("{e:?}\n{p}"))?;
+            let r = match &guide {
+                None => {
+                    let r = tune(&device, &p, Limits::default());
+                    r.map_err(|e| format!("{e:?}\n{p}"))?
+                }
+                Some(g) => g.tune(&device, &p)?,
+            };
             let of = |steps: &[_]| {
-                r.tried
-                    .iter()
-                    .find(|(s, _)| s == steps)
-                    .map_or(0.0, |t| t.1)
+                let mut tried = r.tried.iter();
+                tried.find(|(s, _)| s == steps).map_or(0.0, |t| t.1)
             };
             println!(
                 "{:>9.2} -> {:>8.2} us, {:>3} Plaene: {}",
@@ -75,9 +106,12 @@ pub fn search(files: &[String], path: &Path, limits: Limits) -> Result<(), Strin
                 r.tried.len(),
                 steps_text(&r.best)
             );
+            (kernels, plans) = (kernels + 1, plans + r.tried.len());
             db.insert(r);
         }
         save(&db, path)?;
+        let seconds = start.elapsed().as_secs_f64();
+        println!("{kernels} Kernel, {plans} Plaene gemessen, {seconds:.1} s");
     }
     println!("{} Aufgaben in {}", db.records().len(), path.display());
     Ok(())
@@ -106,7 +140,7 @@ fn differs(device: &Metal, r: &Record) -> Result<Stats, String> {
 }
 
 /// Prueft alle Funde gleichzeitig; liefert die Summe der Vergleiche und die Fehler.
-fn check(records: &[&Record]) -> Result<(Stats, Vec<String>), String> {
+pub(crate) fn check(records: &[&Record]) -> Result<(Stats, Vec<String>), String> {
     let next = AtomicUsize::new(0);
     let out = Mutex::new((Stats::default(), Vec::new()));
     let worker = || {
@@ -132,7 +166,7 @@ fn check(records: &[&Record]) -> Result<(Stats, Vec<String>), String> {
 }
 
 /// Ganzer Lauf eines Modells mit dem Regelwerk und mit den Funden.
-fn whole(device: &Metal, m: &Model, db: &Db) -> Result<Duel, String> {
+pub(crate) fn whole(device: &Metal, m: &Model, db: &Db) -> Result<Duel, String> {
     let options = Options::default();
     let lower = |found: bool| -> Result<Program, String> {
         let mut plan = |p: &Problem| match db.get(p) {

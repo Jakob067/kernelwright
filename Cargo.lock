@@ -29,6 +29,7 @@ name = "kw-cli"
 version = "0.1.0"
 dependencies = [
  "kw-codegen",
+ "kw-cost",
  "kw-interp",
  "kw-ir",
  "kw-passes",
@@ -41,6 +42,15 @@ name = "kw-codegen"
 version = "0.1.0"
 dependencies = [
  "kw-ir",
+]
+
+[[package]]
+name = "kw-cost"
+version = "0.1.0"
+dependencies = [
+ "kw-ir",
+ "kw-passes",
+ "kw-search",
 ]
 
 [[package]]

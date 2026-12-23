@@ -7,6 +7,9 @@ pub mod fuzz;
 pub mod generate;
 #[cfg(target_os = "macos")]
 mod gpu;
+#[cfg(target_os = "macos")]
+pub mod guided;
+pub mod learn;
 pub mod model;
 pub mod mutate;
 pub mod oracle;

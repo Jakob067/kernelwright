@@ -223,12 +223,13 @@ fn blocks(p: &Problem, s: &Schedule, simd: bool) -> Vec<Vec<(u8, i64)>> {
     out
 }
 
-/// Zufaellige, aber je Aufgabe feste Schrittfolge, um den Suchraum zu pruefen. Ein Schritt ueber eine
+/// Zufaellige, aber je Aufgabe und `seed` feste Schrittfolge aus dem Suchraum. Ein Schritt ueber eine
 /// Grenze der GPU hinaus faellt weg; ein ungueltiger Kernel ist ein Fehler der Absenkung.
-pub fn random(p: &Problem) -> Result<Schedule, LowerError> {
+pub fn random(p: &Problem, seed: u64) -> Result<Vec<Step>, LowerError> {
     let text = p.to_string();
     // FNV-1a und SplitMix64: ueber Laeufe und Plattformen hinweg gleich.
-    let mut seed = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+    let start = 0xcbf2_9ce4_8422_2325 ^ seed;
+    let mut seed = text.bytes().fold(start, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     });
     let mut next = |n: usize| {
@@ -239,6 +240,7 @@ pub fn random(p: &Problem) -> Result<Schedule, LowerError> {
         ((z ^ (z >> 31)) % n.max(1) as u64) as usize
     };
     let mut s = Schedule::default();
+    let mut path = Vec::new();
     let mut k = kernel(p, &s)?;
     for _ in 0..=next(5) {
         let options = steps(p, &s, &k);
@@ -248,12 +250,15 @@ pub fn random(p: &Problem) -> Result<Schedule, LowerError> {
         let mut to = s.clone();
         step.apply(&mut to);
         match kernel(p, &to) {
-            Ok(new) => (s, k) = (to, new),
+            Ok(new) => {
+                path.push(step.clone());
+                (s, k) = (to, new);
+            }
             Err(LowerError::TooManyThreads(_) | LowerError::TooSlow(_)) => {}
             Err(e) => return Err(e),
         }
     }
-    Ok(s)
+    Ok(path)
 }
 
 #[cfg(test)]

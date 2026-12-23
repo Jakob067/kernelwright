@@ -10,7 +10,6 @@ use kw_codegen::msl;
 use kw_interp::Platform;
 use kw_ir::{Op, format_scalar};
 use kw_passes::{Options, lower_fixed};
-use kw_search::Limits;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -27,6 +26,10 @@ kw profile SEED|DATEI                  GPU-Zeit je Kernelstart, gemessen und ges
 kw search  DATEI...                    besten Plan je Kernel dieser Modelle suchen (bench/graphs);
                                        was in der Datenbank steht, wird nicht neu gesucht
 kw plans   DATEI...                    gefundene Plaene abspielen, nachmessen und pruefen (Gate D)
+kw learn   DATEI...                    Kostenmodell auf der Datenbank lernen und auf ungesehenen
+                                       Familien und Modellen pruefen, mit Ablation; ohne GPU
+kw guided  DATEI...                    Suche mit dem Kostenmodell gegen Messsuche, Zufall und
+                                       Schaetzung, mit wenigen GPU-Messungen (Gate E)
 kw kernels SEED|DATEI                  abgesenkte Kernel und ihren Metal-Quelltext ausgeben
 Optionen:
   --against torch|loops|metal          Gegenseite: PyTorch auf der CPU (Standard), die abgesenkte
@@ -39,6 +42,8 @@ Optionen:
                                        gilt die Zeile `# fest` der Datei
   --db DATEI                           fuer search und plans: Messdatenbank, sonst
                                        bench/results/search.txt
+  --learn DATEI                        fuer search: aus dieser Datenbank ein Kostenmodell lernen und
+                                       je Kernel nur dessen vier beste Vorschlaege messen
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
 /// Hoechstanteil unentscheidbarer Elemente je Lauf (DECISIONS.md, D8).
@@ -62,6 +67,7 @@ fn command(args: &[String]) -> Result<bool, String> {
     let (mut against, mut options) = ("torch", Options::default());
     let mut random = false;
     let mut db = PathBuf::from("bench/results/search.txt");
+    let mut learn: Option<PathBuf> = None;
     let mut cfg = Config {
         seeds: 0..1000,
         // Darueber hinaus landen Prozesse auf den Effizienzkernen und bremsen den Rechner.
@@ -91,6 +97,7 @@ fn command(args: &[String]) -> Result<bool, String> {
                 }
             }
             "--db" => db = value()?.into(),
+            "--learn" => learn = Some(value()?.into()),
             "--jobs" => cfg.jobs = value()?.parse().map_err(|_| "--jobs N")?,
             "--python" => python = value()?.into(),
             "--oracle" => script = value()?.into(),
@@ -135,11 +142,19 @@ fn command(args: &[String]) -> Result<bool, String> {
         }
         #[cfg(target_os = "macos")]
         ("search", files) if !files.is_empty() => {
-            kw_cli::tune::search(files, &db, Limits::default())?;
+            use kw_cli::tune::{Method, search};
+            let method = learn.as_deref().map_or(Method::Measure, Method::Learn);
+            search(files, &db, method)?;
             Ok(true)
         }
         #[cfg(target_os = "macos")]
         ("plans", files) if !files.is_empty() => kw_cli::tune::plans(files, &db),
+        #[cfg(target_os = "macos")]
+        ("guided", files) if !files.is_empty() => kw_cli::guided::gate(files, &db),
+        ("learn", files) if !files.is_empty() => {
+            kw_cli::learn::offline(files, &db)?;
+            Ok(true)
+        }
         ("kernels", [what]) => {
             let Model { graph, fixed } = model(what, &fixed)?;
             let p = lower_fixed(&graph, &fixed, options).map_err(|e| e.to_string())?;

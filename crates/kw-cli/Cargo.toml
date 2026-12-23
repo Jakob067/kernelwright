@@ -15,6 +15,7 @@ path = "src/lib.rs"
 
 [dependencies]
 kw-codegen = { path = "../kw-codegen" }
+kw-cost = { path = "../kw-cost" }
 kw-interp = { path = "../kw-interp" }
 kw-ir = { path = "../kw-ir" }
 kw-passes = { path = "../kw-passes" }

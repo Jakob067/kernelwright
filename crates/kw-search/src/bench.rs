@@ -11,12 +11,12 @@ use kw_runtime::{Backend, Call, Executable, RuntimeError};
 use std::time::Duration;
 
 /// Zum Aussortieren reicht das.
-const ROUGH: Stopwatch = Stopwatch {
+pub const ROUGH: Stopwatch = Stopwatch {
     sample: Duration::from_micros(200),
     rounds: 5,
 };
 /// So viele Varianten treten nach der Suche noch einmal genauer gegeneinander an.
-const FINALISTS: usize = 8;
+pub const FINALISTS: usize = 8;
 /// Threads zum Kompilieren.
 const COMPILERS: usize = 6;
 
@@ -112,7 +112,7 @@ impl<'a, B: Backend + Sync> Bench<'a, B> {
 }
 
 /// Median der Verhaeltnisse je Runde.
-fn ratio(times: &[f64], to: &[f64]) -> f64 {
+pub fn ratio(times: &[f64], to: &[f64]) -> f64 {
     let each: Vec<f64> = times.iter().zip(to).map(|(t, to)| t / to).collect();
     median(&each)
 }
@@ -159,9 +159,32 @@ pub fn duel<B: Backend + Sync>(
     Ok(Duel::new(times.map_err(SearchError::Score)?))
 }
 
-/// Sucht mit groben Messungen und laesst die besten danach genauer gegeneinander und gegen das
-/// Regelwerk antreten. Die Zeit des Gewinners ist durch diese Auswahl geschoent; was er wirklich
-/// bringt, sagt erst `duel`.
+/// Laesst Plaene gegeneinander und gegen das Regelwerk antreten. Misst `plans.len() + 1` Varianten;
+/// der schnellste ist der Fund, leer ist das Regelwerk.
+pub fn confirm<B: Backend + Sync>(
+    bench: &Bench<B>,
+    p: &Problem,
+    plans: Vec<Variant>,
+    watch: Stopwatch,
+) -> Result<Record, SearchError<RuntimeError>> {
+    let mut all = vec![Variant::new(p, Vec::new()).map_err(SearchError::Lower)?];
+    all.extend(plans);
+    let times = bench.time(&all, watch);
+    let times = times.map_err(SearchError::Score)?;
+    let base = median(&times[0]);
+    let seconds = times.iter().map(|t| ratio(t, &times[0]) * base);
+    let mut tried: Vec<_> = all.into_iter().map(|v| v.steps).zip(seconds).collect();
+    // Stabil: bei Gleichstand gewinnt das Regelwerk.
+    tried.sort_by(|a, b| a.1.total_cmp(&b.1));
+    Ok(Record {
+        problem: p.clone(),
+        best: tried[0].0.clone(),
+        tried,
+    })
+}
+
+/// Sucht mit groben Messungen und laesst die besten danach genauer gegeneinander antreten. Die Zeit
+/// des Gewinners ist durch diese Auswahl geschoent; was er wirklich bringt, sagt erst `duel`.
 pub fn tune<B: Backend + Sync>(
     device: &B,
     p: &Problem,
@@ -179,17 +202,13 @@ pub fn tune<B: Backend + Sync>(
         Ok(times[1..].iter().map(|t| ratio(t, &times[0])).collect())
     })?;
     let base = median(&base);
-    let mut finalists = vec![fixed];
     let others = all.iter().filter(|c| !c.variant.steps.is_empty());
-    finalists.extend(others.take(FINALISTS).map(|c| c.variant.clone()));
-    let times = bench.time(&finalists, Stopwatch::default());
-    let times = times.map_err(SearchError::Score)?;
-    let times: Vec<f64> = times.iter().map(|t| ratio(t, &times[0])).collect();
-    let best = (0..finalists.len()).min_by(|&a, &b| times[a].total_cmp(&times[b]));
+    let finalists = others.take(FINALISTS).map(|c| c.variant.clone());
+    let best = confirm(&bench, p, finalists.collect(), Stopwatch::default())?.best;
     let tried = all.into_iter().map(|c| (c.variant.steps, c.seconds * base));
     Ok(Record {
         problem: p.clone(),
-        best: finalists.swap_remove(best.unwrap_or(0)).steps,
+        best,
         tried: tried.collect(),
     })
 }
