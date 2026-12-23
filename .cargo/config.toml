@@ -1,0 +1,4 @@
+# Fuer kw-python: gegen das Python der .venv bauen, libpython nicht linken (PyO3-Handbuch, "Manual builds").
+[env]
+PYO3_PYTHON = { value = ".venv/bin/python", relative = true }
+PYO3_BUILD_EXTENSION_MODULE = "1"

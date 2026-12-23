@@ -1,0 +1,9 @@
+torch 2.16.0, macOS 26.7.3, Now drawing from 'Battery Power'
+us je Aufruf                         bis zur Rueckkehr | bis die GPU fertig ist
+kernelwright, 1 Kernel                  8.11 [7.17..16.12] |    8.94 [8.15..17.75]
+kernelwright, 10 Kernel                17.37 [16.74..18.62] |   17.65 [16.88..18.90]
+kernelwright, 100 Kernel              100.53 [98.58..101.75] |  103.11 [100.15..106.38]
+kernelwright, 1 Kernel, 100 Eingaben   64.43 [63.17..65.73] |   65.79 [63.95..67.90]
+Eager, neg mit out=                     1.17 [1.00..1.27] |    1.31 [1.16..1.51]
+torch.compile, inductor, -abs(x)        5.67 [5.52..8.89] |    6.04 [5.95..9.56]
+torch.compile, kernelwright, -abs(x)   15.21 [12.41..16.11] |   15.55 [13.19..17.98]

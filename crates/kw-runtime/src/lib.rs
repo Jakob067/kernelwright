@@ -38,6 +38,20 @@ pub struct Call<'a, B: Backend + ?Sized> {
     grid: Grid,
 }
 
+impl<'a, B: Backend + ?Sized> Call<'a, B> {
+    pub fn pipeline(&self) -> &'a B::Pipeline {
+        self.pipeline
+    }
+
+    pub fn buffers(&self) -> &[&'a B::Buffer] {
+        &self.buffers
+    }
+
+    pub fn grid(&self) -> Grid {
+        self.grid
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum RuntimeError {
     NoDevice,
@@ -63,6 +77,8 @@ pub enum RuntimeError {
     },
     /// Die GPU hat den Befehlspuffer abgebrochen.
     Execution(String),
+    /// Uebergebener Puffer oder Befehlspuffer gehoert zu einer anderen GPU.
+    ForeignObject,
 }
 
 impl fmt::Display for RuntimeError {
@@ -77,6 +93,7 @@ impl fmt::Display for RuntimeError {
             }
             Self::Arguments { expected, got } => write!(f, "{got} statt {expected} Puffer"),
             Self::Execution(m) => write!(f, "Ausfuehrung abgebrochen: {m}"),
+            Self::ForeignObject => write!(f, "Objekt gehoert zu einer anderen GPU"),
         }
     }
 }

@@ -8,9 +8,11 @@ use objc2_metal::{
     MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
     MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState,
     MTLCreateSystemDefaultDevice, MTLDevice, MTLLanguageVersion, MTLLibrary,
-    MTLMathFloatingPointFunctions, MTLMathMode, MTLResourceOptions, MTLSize,
+    MTLMathFloatingPointFunctions, MTLMathMode, MTLResource, MTLResourceOptions, MTLSize,
 };
 use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -41,6 +43,8 @@ pub struct Pipeline(Obj<dyn MTLComputePipelineState>);
 /// waere sonst neben einem laufenden `run` eines anderen Threads moeglich.
 pub struct Buffer {
     raw: Obj<dyn MTLBuffer>,
+    /// Beginn innerhalb von `raw`; nur bei fremden Puffern (`Metal::wrap`) ungleich 0.
+    offset: usize,
     bytes: usize,
 }
 
@@ -74,6 +78,59 @@ impl Metal {
     pub fn cache_stats(&self) -> (u64, u64) {
         let read = |c: &AtomicU64| c.load(Ordering::Relaxed);
         (read(&self.hits), read(&self.misses))
+    }
+
+    /// Fremder Puffer ab `offset`, ohne Kopie. Er lebt mindestens so lange wie das Ergebnis.
+    ///
+    /// # Safety
+    /// `raw` zeigt auf einen lebenden `MTLBuffer` mit `StorageModeShared`.
+    pub unsafe fn wrap(&self, raw: NonNull<c_void>, offset: usize) -> Result<Buffer, RuntimeError> {
+        let raw: *mut ProtocolObject<dyn MTLBuffer> = raw.as_ptr().cast();
+        // SAFETY: laut Vertrag ein lebendes Objekt dieses Protokolls.
+        let raw = unsafe { Retained::retain(raw) }.ok_or(RuntimeError::ForeignObject)?;
+        if !self.owns(&raw.device()) {
+            return Err(RuntimeError::ForeignObject);
+        }
+        let (needs, has) = (offset, raw.length());
+        let bytes = has.checked_sub(offset);
+        let bytes = bytes.ok_or(RuntimeError::BufferTooSmall {
+            buffer: 0,
+            needs,
+            has,
+        })?;
+        Ok(Buffer { raw, offset, bytes })
+    }
+
+    /// Haengt die Aufrufe an einen fremden Befehlspuffer an, schickt ihn aber nicht ab. Die GPU
+    /// sieht Schreibzugriffe frueherer Encoder, wenn deren Puffer Hazard-Tracking haben.
+    ///
+    /// # Safety
+    /// - `commands` zeigt auf einen lebenden, nicht abgeschickten `MTLCommandBuffer` ohne offenen
+    ///   Encoder, der seine Puffer selbst haelt und den bis zur Rueckkehr niemand sonst benutzt.
+    /// - Bis die GPU ihn abgearbeitet hat, greift die CPU nicht auf die Puffer der Aufrufe zu, und
+    ///   keine andere Warteschlange benutzt sie.
+    pub unsafe fn encode(
+        &self,
+        commands: NonNull<c_void>,
+        calls: &[Call<Self>],
+    ) -> Result<(), RuntimeError> {
+        let commands: NonNull<ProtocolObject<dyn MTLCommandBuffer>> = commands.cast();
+        // SAFETY: laut Vertrag ein lebendes Objekt dieses Protokolls.
+        let commands = unsafe { commands.as_ref() };
+        autoreleasepool(|_| {
+            if !self.owns(&commands.device()) {
+                return Err(RuntimeError::ForeignObject);
+            }
+            let failed = || RuntimeError::Execution("kein Encoder".to_owned());
+            let encoder = commands.computeCommandEncoder().ok_or_else(failed)?;
+            encode(&encoder, calls);
+            encoder.endEncoding();
+            Ok(())
+        })
+    }
+
+    fn owns(&self, device: &ProtocolObject<dyn MTLDevice>) -> bool {
+        std::ptr::eq(Retained::as_ptr(&self.device), device)
     }
 
     fn build(&self, kernels: &[&Kernel]) -> Result<Vec<Arc<Pipeline>>, RuntimeError> {
@@ -117,14 +174,14 @@ fn encode(encoder: &ProtocolObject<dyn MTLComputeCommandEncoder>, calls: &[Call<
         depth: n[2] as usize,
     };
     for c in calls {
-        encoder.setComputePipelineState(&c.pipeline.0);
-        for (i, b) in c.buffers.iter().enumerate() {
+        encoder.setComputePipelineState(&c.pipeline().0);
+        for (i, b) in c.buffers().iter().enumerate() {
             // SAFETY: `Executable::calls` hat Anzahl und Groesse der Puffer gegen den Kernel
             // geprueft, dessen Zugriffe der Verifier in diesen Grenzen bewiesen hat. Der
             // Befehlspuffer haelt eine Referenz auf den Puffer, bis die GPU fertig ist.
-            unsafe { encoder.setBuffer_offset_atIndex(Some(&b.raw), 0, i) };
+            unsafe { encoder.setBuffer_offset_atIndex(Some(&b.raw), b.offset, i) };
         }
-        let Grid { groups, threads } = c.grid;
+        let Grid { groups, threads } = c.grid();
         encoder.dispatchThreadgroups_threadsPerThreadgroup(size(groups), size(threads));
     }
 }
@@ -161,7 +218,8 @@ impl Backend for Metal {
             .device
             .newBufferWithLength_options(bytes.max(1), MTLResourceOptions::StorageModeShared)
             .ok_or(RuntimeError::OutOfMemory { bytes })?;
-        Ok(Buffer { raw, bytes })
+        let offset = 0;
+        Ok(Buffer { raw, offset, bytes })
     }
 
     fn size(buffer: &Buffer) -> usize {
@@ -176,10 +234,11 @@ impl Backend for Metal {
                 has: to.bytes,
             });
         }
-        // SAFETY: `contents` zeigt bei StorageModeShared auf mindestens `bytes` gueltige Bytes. Die
-        // GPU greift nicht gleichzeitig zu, weil `run` wartet und `to` exklusiv geliehen ist.
+        // SAFETY: `contents` zeigt bei StorageModeShared auf mindestens `offset + bytes` gueltige
+        // Bytes. Die GPU greift nicht gleichzeitig zu: `run` wartet, `to` ist exklusiv geliehen, und
+        // fuer `encode` sichert das der Aufrufer zu.
         unsafe {
-            let start = to.raw.contents().cast::<u8>().as_ptr();
+            let start = to.raw.contents().cast::<u8>().as_ptr().add(to.offset);
             std::ptr::copy_nonoverlapping(data.as_ptr(), start, data.len());
         }
         Ok(())
@@ -189,7 +248,7 @@ impl Backend for Metal {
         let mut out = vec![0; from.bytes];
         // SAFETY: wie in `upload`; `Buffer` ist nicht `Sync`, also laeuft kein `run` daneben.
         unsafe {
-            let start = from.raw.contents().cast::<u8>().as_ptr();
+            let start = from.raw.contents().cast::<u8>().as_ptr().add(from.offset);
             std::ptr::copy_nonoverlapping(start, out.as_mut_ptr(), from.bytes);
         }
         out

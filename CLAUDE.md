@@ -21,7 +21,11 @@ Rust liegt auf dem Mac unter `/opt/homebrew/opt/rustup/bin` und fehlt im PATH de
 export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r tests/requirements.txt
 ./check.sh                                       # alles vor einem Commit ohne GPU, enthaelt Gate A (ca. 20 s)
-./check-gpu.sh                                   # alles mit GPU, enthaelt Gate B (ca. 20 s)
+./check-gpu.sh                                   # alles mit GPU, enthaelt Gate B (ca. 30 s)
+crates/kw-python/build.sh                        # Python-Modul bauen, danach PYTHONPATH=crates/kw-python/python
+.venv/bin/python tests/test_torch.py Mapping     # ATen -> Graph-IR ohne GPU; ohne Argument auch die GPU-Tests
+target/release/kw judge FALL AUSGABEN            # fremde Ausgaben gegen die Schranken eines Falls pruefen
+.venv/bin/python bench/probes/launch.py          # Aufwand je Aufruf gegen Eager und Inductor
 target/release/kw fuzz --seeds 10000..310000 --jobs 10   # breiter Lauf auf anderen Seeds
 target/release/kw show SEED                      # Zufallsfall ausgeben; `kw` allein zeigt alle Befehle
 target/release/kw kernels SEED|DATEI             # Schleifen-IR und Metal-Quelltext eines Falls
@@ -36,6 +40,6 @@ docs/design/check.sh                             # IR-Entwurf prüfen, Stufen dr
 ```
 
 ## Architektur
-`kw-ir` (Graph-IR und `loops`, je mit Verifier und Text) <- `kw-interp` (`eval` rechnet, `bounds` leitet Toleranzen her, `run_program` fuehrt die Schleifen-IR sequenziell aus). `kw-passes` (Graph -> Schleifen-IR) -> `kw-codegen` (MSL) -> `kw-runtime` (Trait `Backend`, Metal, Cache; einziges `unsafe`). `kw-cli` vergleicht den Interpreter mit torch, Schleifen-IR oder GPU (Generator, Shrinker, Mutanten, Randwerte). `tests/oracle.py` ist absichtlich unabhaengig vom Rust-Code. Fuzz-Funde landen verkleinert in `tests/cases/`.
+`kw-ir` (Graph-IR und `loops`, je mit Verifier und Text) <- `kw-interp` (`eval` rechnet, `bounds` leitet Toleranzen her, `run_program` fuehrt die Schleifen-IR sequenziell aus). `kw-passes` (Graph -> Schleifen-IR) -> `kw-codegen` (MSL) -> `kw-runtime` (Trait `Backend`, Metal, Cache; `unsafe` nur hier und in kw-python). `kw-cli` vergleicht den Interpreter mit torch, Schleifen-IR oder GPU (Generator, Shrinker, Mutanten, Randwerte). `kw-python` baut Graphen aus FX (`python/kernelwright/ops.py`, Tabelle ATen -> Graph-IR) und haengt die Kernel an den Befehlspuffer von PyTorch (`src/mps.rs`). `tests/oracle.py` ist absichtlich unabhaengig vom Rust-Code. Fuzz-Funde landen verkleinert in `tests/cases/`.
 
 Kernidee der Schleifen-IR: Semantik ist die sequenzielle Ausführung; `Exec` (Group/Thread/Seq/Unroll/Vector) ist nur eine Abbildung. Code: `crates/kw-ir/src/loops/`, Entwurf: `docs/design/00-ir.md`.

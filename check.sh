@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 cargo fmt --check
 cargo clippy --quiet --all-targets -- -D warnings
 cargo build --release --quiet
+crates/kw-python/build.sh
 log=$(mktemp -d)
 trap 'rm -rf "$log"' EXIT
 # Unabhaengige Teile gleichzeitig; ein Fehler in einem Teil laesst das Skript scheitern.
@@ -21,6 +22,7 @@ target/release/kw edges > "$log/7-randwerte" 2>&1 & pids+=($!)
   target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" &&
   target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" --skip parallelize
 } > "$log/6-schleifen" 2>&1 & pids+=($!)
+.venv/bin/python tests/test_torch.py Mapping > "$log/8-torch" 2>&1 & pids+=($!)
 rc=0
 for p in "${pids[@]}"; do wait "$p" || rc=1; done
 sed -i.bak 's/^test result/  test result/' "$log/1-tests"
@@ -29,5 +31,7 @@ tail -n 1 "$log/2-entwurf"
 cat "$log/3-faelle" "$log/4-mutanten" "$log/5-fuzz" "$log/7-randwerte"
 echo "--- Schleifen-IR gegen Graph-Interpreter"
 grep -vE '^  |^unentscheidbar|^verglichene' "$log/6-schleifen" || true
+echo "--- ATen -> Graph-IR gegen Eager-PyTorch"
+cat "$log/8-torch"
 [ $rc -eq 0 ] && echo "ALLES GRUEN" || echo "FEHLGESCHLAGEN"
 exit $rc
