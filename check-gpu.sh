@@ -34,11 +34,14 @@ part graphen graphs "$seeds" 5
 part suchraum $kw fuzz --against metal --plans random --seeds "0..$seeds" --jobs 4
 part mutanten $kw mutants --against metal --seeds "0..$seeds" --jobs 4
 part torch.compile $torch Gpu
-part speicherleck .venv/bin/python tests/test_leak.py
 part validierung-graphen validated graphs 400 2
 part validierung-suchraum validated $kw fuzz --against metal --plans random --seeds 0..400 --jobs 2
 # Ohne die beiden Vergleiche mit Eager: dessen eigener var-Kernel verstoesst gegen die Validierung.
 part validierung-torch validated $torch Gpu -k table_entry -k strides -k order -k survives -k threads -k mutated -k empty -k shape
+# Zuletzt und allein: Neben fremder Last waechst ein Vorrat von PyTorch einmalig um rund 10 MB und
+# schrumpft danach wieder. Ueber 120.000 Laeufe unter Last blieb der Speicher gleich.
+while jobs -r | grep -q .; do sleep 0.2; done
+part speicherleck .venv/bin/python tests/test_leak.py
 
 rc=0
 for i in "${!pids[@]}"; do

@@ -214,6 +214,10 @@ CASES = {
     "permute": lambda a, b: -a.view(2, 4, 8).permute(2, 0, -2),
     "transpose": lambda a, b: a.t() + a,
     "slice": lambda a, b: -a[1:7:2, -3:],
+    # Fund an Mamba mit Laengen, die keine Zweierpotenz sind.
+    "constant_pad_nd": lambda a, b: F.pad(a * b, (0, 3, 2, 0)) + 1,
+    "constant_pad_nd, Wert": lambda a, b: F.pad(a * b, (1, 2), value=-1.5),
+    "constant_pad_nd, negativ": lambda a, b: F.pad(a * b, (-2, 1, 1, -3), value=0.5),
     "select": lambda a, b: -a[-2],
     "Kopie": lambda a, b: a.clone(),
     "full": lambda a, b: a + torch.full((8,), 2.0, dtype=a.dtype, device=a.device),

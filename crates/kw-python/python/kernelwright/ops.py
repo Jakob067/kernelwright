@@ -438,6 +438,20 @@ def slice_(g, out, self, dim=0, start=None, end=None, step=1):
     return Value(g, g.slice(self.id, starts, list(out.shape), steps))
 
 
+@lowers("constant_pad_nd.default")
+def constant_pad(g, out, self, pad, value=0):
+    """`pad` nennt Paare (davor, dahinter) ab der letzten Achse; negative Werte schneiden ab."""
+    lo, hi = [0] * len(self.shape), [0] * len(self.shape)
+    for i in range(0, len(pad), 2):
+        lo[-1 - i // 2], hi[-1 - i // 2] = pad[i], pad[i + 1]
+    x = self
+    if min(pad, default=0) < 0:
+        cut = [max(-n, 0) for n in lo]
+        kept = [n - a - max(-b, 0) for n, a, b in zip(self.shape, cut, hi)]
+        x = Value(g, g.slice(self.id, cut, kept, [1] * len(kept)))
+    return x.pad([max(n, 0) for n in lo], [max(n, 0) for n in hi], value)
+
+
 @lowers("select.int")
 def select(g, out, self, dim, index):
     dim %= len(self.shape)
