@@ -24,7 +24,9 @@ kw judge   FALL AUSGABEN               fremde Ausgaben (data-Zeilen) gegen einen
                                        --against waehlt nur die Schranken: torch oder metal
 kw show    SEED                        Fall zu einem Seed ausgeben
 kw profile SEED|DATEI                  GPU-Zeit je Kernelstart, gemessen und geschaetzt
-kw search  DATEI...                    besten Plan je Kernel dieser Modelle suchen (bench/graphs)
+kw search  DATEI...                    besten Plan je Kernel dieser Modelle suchen (bench/graphs);
+                                       was in der Datenbank steht, wird nicht neu gesucht
+kw plans   DATEI...                    gefundene Plaene abspielen, nachmessen und pruefen (Gate D)
 kw kernels SEED|DATEI                  abgesenkte Kernel und ihren Metal-Quelltext ausgeben
 Optionen:
   --against torch|loops|metal          Gegenseite: PyTorch auf der CPU (Standard), die abgesenkte
@@ -35,6 +37,8 @@ Optionen:
                                        aus dem Suchraum
   --fixed N,A..B,...                   fuer profile und kernels: Eingaben, die gleich bleiben; sonst
                                        gilt die Zeile `# fest` der Datei
+  --db DATEI                           fuer search und plans: Messdatenbank, sonst
+                                       bench/results/search.txt
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
 /// Hoechstanteil unentscheidbarer Elemente je Lauf (DECISIONS.md, D8).
@@ -57,6 +61,7 @@ fn command(args: &[String]) -> Result<bool, String> {
     let (mut python, mut script) = (".venv/bin/python".into(), "tests/oracle.py".into());
     let (mut against, mut options) = ("torch", Options::default());
     let mut random = false;
+    let mut db = PathBuf::from("bench/results/search.txt");
     let mut cfg = Config {
         seeds: 0..1000,
         // Darueber hinaus landen Prozesse auf den Effizienzkernen und bremsen den Rechner.
@@ -85,6 +90,7 @@ fn command(args: &[String]) -> Result<bool, String> {
                     }
                 }
             }
+            "--db" => db = value()?.into(),
             "--jobs" => cfg.jobs = value()?.parse().map_err(|_| "--jobs N")?,
             "--python" => python = value()?.into(),
             "--oracle" => script = value()?.into(),
@@ -129,9 +135,11 @@ fn command(args: &[String]) -> Result<bool, String> {
         }
         #[cfg(target_os = "macos")]
         ("search", files) if !files.is_empty() => {
-            kw_cli::tune::search(files, Limits::default())?;
+            kw_cli::tune::search(files, &db, Limits::default())?;
             Ok(true)
         }
+        #[cfg(target_os = "macos")]
+        ("plans", files) if !files.is_empty() => kw_cli::tune::plans(files, &db),
         ("kernels", [what]) => {
             let Model { graph, fixed } = model(what, &fixed)?;
             let p = lower_fixed(&graph, &fixed, options).map_err(|e| e.to_string())?;

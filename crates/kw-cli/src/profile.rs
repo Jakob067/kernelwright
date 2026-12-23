@@ -34,8 +34,7 @@ pub fn profile(g: &Graph, fixed: &[usize], options: Options) -> Result<String, S
     let mut out = String::from("Start Kernel  gemessen/us  Minimum/us  geschaetzt/us  Puffer\n");
     let mut total = [0.0; 3];
     for (i, (call, l)) in calls.iter().zip(&p.launches).enumerate() {
-        let one = std::slice::from_ref(call);
-        let times = Stopwatch::default().time(&device, one);
+        let times = Stopwatch::default().time(&device, &[vec![call.clone()]]);
         let times = times.map_err(|e| e.to_string())?.concat();
         let min = times.iter().copied().fold(f64::INFINITY, f64::min);
         let median = median(&times);

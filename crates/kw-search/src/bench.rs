@@ -1,7 +1,9 @@
 //! Messplatz fuer einen herausgeloesten Kernel: alle Varianten rechnen auf denselben Puffern.
 
 use crate::beam::{Limits, SearchError, Variant, search};
+use crate::db::Record;
 use crate::measure::{Stopwatch, median};
+use crate::space::Step;
 use kw_ir::loops::Kernel;
 use kw_ir::{DType, FloatFormat, Graph, Op, Scalar, Ty};
 use kw_passes::Problem;
@@ -18,7 +20,8 @@ const FINALISTS: usize = 8;
 /// Threads zum Kompilieren.
 const COMPILERS: usize = 6;
 
-/// Feste Pseudozufallswerte: Gleitkomma in [-1, 1), Ganzzahlen in [0, `below`).
+/// Feste Pseudozufallswerte: Gleitkomma in [-0,25, 1), Ganzzahlen in [0, `below`). Meist positiv, damit
+/// nicht jede zweite Wurzel einer Varianz NaN ist und der Vergleich etwas aussagt.
 pub fn values(ty: &Ty, below: u64) -> Vec<u8> {
     let mut x = 1u64;
     let mut next = || {
@@ -28,7 +31,7 @@ pub fn values(ty: &Ty, below: u64) -> Vec<u8> {
     let mut out = Vec::with_capacity(ty.shape.numel() as usize * ty.dtype.size_bytes());
     for _ in 0..ty.shape.numel() {
         let r = next();
-        let x = r as f64 / f64::from(1 << 23) - 1.0;
+        let x = 1.25 * r as f64 / f64::from(1 << 24) - 0.25;
         let value = match ty.dtype {
             DType::Bool => Scalar::Bool(r & 1 == 1),
             DType::I32 => Scalar::I32((r % below) as i32),
@@ -100,73 +103,93 @@ impl<'a, B: Backend + Sync> Bench<'a, B> {
             .iter()
             .map(|v| Executable::new(self.device, v.program.clone()));
         let ready: Vec<_> = ready.collect::<Result<_, _>>()?;
-        let mut calls: Vec<Call<B>> = Vec::new();
-        for e in &ready {
-            calls.extend(e.calls(&self.inputs, &self.output, true)?);
-        }
+        let calls = ready
+            .iter()
+            .map(|e| e.calls(&self.inputs, &self.output, true));
+        let calls: Vec<Vec<Call<B>>> = calls.collect::<Result<_, _>>()?;
         watch.time(self.device, &calls)
     }
 }
 
-/// Ergebnis einer Suche an der GPU, Zeiten in Sekunden.
+/// Median der Verhaeltnisse je Runde.
+fn ratio(times: &[f64], to: &[f64]) -> f64 {
+    let each: Vec<f64> = times.iter().zip(to).map(|(t, to)| t / to).collect();
+    median(&each)
+}
+
+/// Regelwerk gegen einen Plan, in Sekunden.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Outcome {
-    /// Bester Plan; leer, wenn das feste Regelwerk nicht zu schlagen war.
-    pub best: Variant,
-    /// Alle groben Messungen, aufsteigend.
-    pub tried: Vec<(Vec<crate::Step>, f64)>,
-    /// Unabhaengige Nachmessung: Regelwerk, Fund und noch einmal das Regelwerk.
+pub struct Duel {
     pub fixed: Vec<f64>,
     pub found: Vec<f64>,
+    /// Noch einmal das Regelwerk; sein Abstand zu `fixed` ist das Rauschen.
     pub again: Vec<f64>,
 }
 
-impl Outcome {
-    /// Beschleunigung gegen das Regelwerk; 1, wenn der Fund das Regelwerk ist.
-    pub fn speedup(&self) -> f64 {
-        if self.best.steps.is_empty() {
-            return 1.0;
+impl Duel {
+    pub fn new(three: Vec<Vec<f64>>) -> Self {
+        let mut three = three.into_iter();
+        let mut next = || three.next().unwrap_or_default();
+        Self {
+            fixed: next(),
+            found: next(),
+            again: next(),
         }
-        median(&self.fixed) / median(&self.found)
     }
 
-    /// Dasselbe Verhaeltnis zwischen zwei Messungen desselben Kernels.
+    pub fn speedup(&self) -> f64 {
+        ratio(&self.fixed, &self.found)
+    }
+
     pub fn noise(&self) -> f64 {
-        median(&self.fixed) / median(&self.again)
+        ratio(&self.fixed, &self.again)
     }
 }
 
-/// Sucht mit groben Messungen, laesst die besten genauer gegeneinander antreten und misst den
-/// Gewinner danach neu: seine Zeit aus der Auswahl ist geschoent.
+/// Misst `steps` und das Regelwerk unabhaengig von jeder Suche.
+pub fn duel<B: Backend + Sync>(
+    device: &B,
+    p: &Problem,
+    steps: &[Step],
+) -> Result<Duel, SearchError<RuntimeError>> {
+    let variant = |steps: &[Step]| Variant::new(p, steps.to_vec()).map_err(SearchError::Lower);
+    let three = [variant(&[])?, variant(steps)?, variant(&[])?];
+    let bench = Bench::new(device, p).map_err(SearchError::Score)?;
+    let times = bench.time(&three, Stopwatch::default());
+    Ok(Duel::new(times.map_err(SearchError::Score)?))
+}
+
+/// Sucht mit groben Messungen und laesst die besten danach genauer gegeneinander und gegen das
+/// Regelwerk antreten. Die Zeit des Gewinners ist durch diese Auswahl geschoent; was er wirklich
+/// bringt, sagt erst `duel`.
 pub fn tune<B: Backend + Sync>(
     device: &B,
     p: &Problem,
     limits: Limits,
-) -> Result<Outcome, SearchError<RuntimeError>> {
+) -> Result<Record, SearchError<RuntimeError>> {
     let bench = Bench::new(device, p).map_err(SearchError::Score)?;
-    let medians = |t: Vec<Vec<f64>>| t.iter().map(|t| median(t)).collect::<Vec<_>>();
-    let time = |v: &[Variant], w| bench.time(v, w);
-    let all = search(p, limits, |v| time(v, ROUGH).map(medians))?;
-    let start = Variant::new(p, Vec::new()).map_err(SearchError::Lower)?;
-    let mut finalists = vec![start.clone()];
+    let fixed = Variant::new(p, Vec::new()).map_err(SearchError::Lower)?;
+    // Zwischen zwei Messungen wird kompiliert, und danach kann die GPU doppelt so schnell takten.
+    // Vergleichbar ist nur das Verhaeltnis zum Regelwerk aus derselben Runde.
+    let mut base = Vec::new();
+    let all = search(p, limits, |v| {
+        let with_fixed = [std::slice::from_ref(&fixed), v].concat();
+        let times = bench.time(&with_fixed, ROUGH)?;
+        base.extend_from_slice(&times[0]);
+        Ok(times[1..].iter().map(|t| ratio(t, &times[0])).collect())
+    })?;
+    let base = median(&base);
+    let mut finalists = vec![fixed];
     let others = all.iter().filter(|c| !c.variant.steps.is_empty());
     finalists.extend(others.take(FINALISTS).map(|c| c.variant.clone()));
-    let times = time(&finalists, Stopwatch::default()).map_err(SearchError::Score)?;
-    let times = medians(times);
+    let times = bench.time(&finalists, Stopwatch::default());
+    let times = times.map_err(SearchError::Score)?;
+    let times: Vec<f64> = times.iter().map(|t| ratio(t, &times[0])).collect();
     let best = (0..finalists.len()).min_by(|&a, &b| times[a].total_cmp(&times[b]));
-    let best = finalists.swap_remove(best.unwrap_or(0));
-    let three = [start.clone(), best.clone(), start];
-    let last = time(&three, Stopwatch::default()).map_err(SearchError::Score)?;
-    let mut last = last.into_iter();
-    let mut next = || last.next().unwrap_or_default();
-    Ok(Outcome {
-        fixed: next(),
-        found: next(),
-        again: next(),
-        best,
-        tried: all
-            .into_iter()
-            .map(|c| (c.variant.steps, c.seconds))
-            .collect(),
+    let tried = all.into_iter().map(|c| (c.variant.steps, c.seconds * base));
+    Ok(Record {
+        problem: p.clone(),
+        best: finalists.swap_remove(best.unwrap_or(0)).steps,
+        tried: tried.collect(),
     })
 }

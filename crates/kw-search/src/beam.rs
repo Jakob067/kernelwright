@@ -15,7 +15,10 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { width: 4, depth: 6 }
+        Self {
+            width: 4,
+            depth: 16,
+        }
     }
 }
 
