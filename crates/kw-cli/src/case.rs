@@ -28,22 +28,26 @@ impl Case {
         let (graph, data) = text.split_at(at);
         let graph = parse(graph).map_err(|e| e.to_string())?;
         verify(&graph).map_err(|e| e.to_string())?;
-        let types: Vec<Ty> = graph.input_types().into_iter().cloned().collect();
-        let lines: Vec<&str> = data.lines().filter(|l| !l.trim().is_empty()).collect();
-        if lines.len() != types.len() {
-            return Err(format!("{} data-Zeilen statt {}", lines.len(), types.len()));
-        }
-        let mut inputs = Vec::new();
-        for (i, (line, ty)) in lines.iter().zip(types).enumerate() {
-            let mut words = line.split_whitespace();
-            if words.next() != Some("data") || words.next() != Some(i.to_string().as_str()) {
-                return Err(format!("'data {i}' erwartet: {line}"));
-            }
-            let values = words
-                .map(|w| parse_scalar(ty.dtype, w).ok_or_else(|| format!("Wert '{w}'")))
-                .collect::<Result<_, _>>()?;
-            inputs.push(Tensor::new(ty, values).map_err(|e| e.to_string())?);
-        }
+        let inputs = tensors(data, &graph.input_types())?;
         Ok(Self { graph, inputs })
     }
+}
+
+/// Liest Zeilen `data <i> <werte...>`, je Typ eine.
+pub fn tensors(text: &str, types: &[&Ty]) -> Result<Vec<Tensor>, String> {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.len() != types.len() {
+        return Err(format!("{} data-Zeilen statt {}", lines.len(), types.len()));
+    }
+    let read = |(i, (line, &ty)): (usize, (&&str, &&Ty))| {
+        let mut words = line.split_whitespace();
+        if words.next() != Some("data") || words.next() != Some(i.to_string().as_str()) {
+            return Err(format!("'data {i}' erwartet: {line}"));
+        }
+        let values = words
+            .map(|w| parse_scalar(ty.dtype, w).ok_or_else(|| format!("Wert '{w}'")))
+            .collect::<Result<_, _>>()?;
+        Tensor::new(ty.clone(), values).map_err(|e| e.to_string())
+    };
+    lines.iter().zip(types).enumerate().map(read).collect()
 }

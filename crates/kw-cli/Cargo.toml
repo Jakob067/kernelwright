@@ -18,6 +18,8 @@ kw-codegen = { path = "../kw-codegen" }
 kw-interp = { path = "../kw-interp" }
 kw-ir = { path = "../kw-ir" }
 kw-passes = { path = "../kw-passes" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 kw-runtime = { path = "../kw-runtime" }
 
 [lints]

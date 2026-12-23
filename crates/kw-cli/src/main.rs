@@ -1,11 +1,12 @@
-use kw_cli::case::Case;
+use kw_cli::case::{Case, tensors};
 use kw_cli::check::Stats;
 use kw_cli::edges::{Edge, edges};
 use kw_cli::fuzz::{Config, Failure, Verdict, judge, run};
 use kw_cli::generate::generate;
 use kw_cli::mutate::MUTANTS;
-use kw_cli::subject::Against;
+use kw_cli::subject::{Against, Recorded};
 use kw_codegen::msl;
+use kw_interp::Platform;
 use kw_ir::{Op, format_scalar};
 use kw_passes::{Options, lower};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,8 @@ kw fuzz    [--seeds A..B] [--jobs N]   Zufallsgraphen gegen den Interpreter; Gat
 kw mutants [--seeds A..B] [--jobs N]   jeder absichtliche Fehler muss gefunden werden
 kw edges                               jede Operation auf Randwerten und allen 16-Bit-Mustern
 kw replay  DATEI...                    gespeicherte Faelle erneut pruefen (tests/cases)
+kw judge   FALL AUSGABEN               fremde Ausgaben (data-Zeilen) gegen einen Fall pruefen;
+                                       --against waehlt nur die Schranken: torch oder metal
 kw show    SEED                        Fall zu einem Seed ausgeben
 kw kernels SEED|DATEI                  abgesenkte Kernel und ihren Metal-Quelltext ausgeben
 Optionen:
@@ -85,6 +88,7 @@ fn command(args: &[String]) -> Result<bool, String> {
         ("mutants", []) => mutants(&cfg),
         ("edges", []) => check_edges(&cfg),
         ("replay", files) if !files.is_empty() => replay(&cfg, files),
+        ("judge", [case, outputs]) => judge_recorded(&cfg, case, outputs),
         ("show", [seed]) => {
             let seed = seed.parse().map_err(|_| "SEED ist keine Zahl")?;
             print!("{}", generate(seed)?.to_text());
@@ -111,6 +115,27 @@ fn command(args: &[String]) -> Result<bool, String> {
         }
         _ => Err(USAGE.into()),
     }
+}
+
+fn judge_recorded(cfg: &Config, case: &str, outputs: &str) -> Result<bool, String> {
+    let case = load(case)?;
+    let text = std::fs::read_to_string(outputs).map_err(|e| format!("{outputs}: {e}"))?;
+    let types = case.graph.outputs().iter().map(|&o| case.graph.ty(o));
+    let mut subject = Recorded {
+        platform: match cfg.against {
+            Against::Metal(_) => Platform::Metal,
+            Against::Torch { .. } | Against::Loops(_) => Platform::TorchCpu,
+        },
+        outputs: tensors(&text, &types.collect::<Vec<_>>())?,
+    };
+    let v = judge(&case, &mut subject, None).map_err(|e| e.to_string())?;
+    let Verdict::Pass(s) = v else {
+        println!("{}", describe(&v));
+        return Ok(false);
+    };
+    let (n, unknown, wide) = (s.elements, s.undecidable, s.wide);
+    println!("bestanden: {n} Elemente, {unknown} unentscheidbar, {wide} breiter als 1 %");
+    Ok(true)
 }
 
 fn load(file: &str) -> Result<Case, String> {
