@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+# Der Referenz-Interpreter ist absichtlich simpel; ohne Optimierung waere der Fuzzer unbrauchbar langsam.
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true
