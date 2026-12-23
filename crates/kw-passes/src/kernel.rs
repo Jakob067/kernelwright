@@ -20,6 +20,14 @@ pub(crate) fn block_size(n: i64) -> Option<i64> {
     (n > 16).then(|| 1 << n.ilog2().div_ceil(2))
 }
 
+/// Kachelgroesse, die am wenigsten ueber den Rand hinaus rechnet; bei Gleichstand die groesste, denn
+/// sie laedt jeden Operanden am seltensten.
+fn least_waste(m: i64, n: i64) -> [i64; 2] {
+    let work = |[r, c]: &[i64; 2]| ((m + r - 1) / r * r) * ((n + c - 1) / c * c);
+    let sizes = [[16, 32], [8, 32], [16, 16], [8, 16]];
+    sizes.into_iter().min_by_key(work).unwrap_or(sizes[0])
+}
+
 fn neutral(a: Acc) -> Res<Scalar> {
     a.neutral().ok_or(LowerError::NoNeutral(a))
 }
@@ -93,8 +101,7 @@ impl<'a> Builder<'a> {
         let dims = self.r.graph.dims(node).to_vec();
         let mut at = vec![Ix::constant(0); dims.len()];
         let mut axes = vec![None; dims.len()];
-        let mut order = self.r.order(node);
-        order.retain(|&a| dims[a] != 1);
+        let order: Vec<usize> = (0..dims.len()).filter(|&a| dims[a] != 1).collect();
         self.k.body = self.scoped(false, |b| {
             b.nest(&order, &dims, &mut at, &mut axes, &mut |b, at| {
                 b.store(root, at)
@@ -112,8 +119,7 @@ impl<'a> Builder<'a> {
     pub fn parallel(mut self, root: Root, naive: &Naive, s: &Schedule) -> Res<Lowered> {
         let node = self.r.domain(root);
         let dims = self.r.graph.dims(node).to_vec();
-        let mut order = self.r.order(node);
-        order.retain(|&a| dims[a] != 1);
+        let order: Vec<usize> = (0..dims.len()).filter(|&a| dims[a] != 1).collect();
         let (outer, inner): (Vec<usize>, Vec<usize>) = order.iter().partition(|&&a| {
             let needed = |r: &BTreeSet<VarId>| naive.axes[a].is_some_and(|v| r.contains(&v));
             naive.reductions.iter().all(needed)
@@ -204,8 +210,10 @@ impl<'a> Builder<'a> {
 
         // Umgebung: Gruppen ueber Spalten, Zeilen und Stapel.
         let group = self.var(batch_dims.iter().product::<u64>() as i64, 0);
-        let (rows, row_tiles) = self.tile_axis(full[axes.rows] as i64, s.tile[0]);
-        let (cols, col_tiles) = self.tile_axis(full[axes.cols] as i64, s.tile[1]);
+        let (m, n) = (full[axes.rows] as i64, full[axes.cols] as i64);
+        let tile = s.tile.unwrap_or_else(|| least_waste(m, n));
+        let (rows, row_tiles) = self.tile_axis(m, tile[0]);
+        let (cols, col_tiles) = self.tile_axis(n, tile[1]);
         let simd = self.var(1, 0);
         let mut at = vec![Ix::constant(0); full.len()];
         for (&a, i) in batch
@@ -585,7 +593,7 @@ impl<'a> Builder<'a> {
             self.compute(node, at)?
         };
         let ty = self.r.graph.ty(root.node);
-        let strides = self.r.stored_strides(root);
+        let strides = self.r.strides(root.node);
         let shifted = match &self.r.graph.node(root.node).op {
             Op::View(ViewOp::Pad { lo, .. }, _) if !root.copy => shift(at, lo, &self.k),
             _ => at.to_vec(),
@@ -747,15 +755,10 @@ impl<'a> Builder<'a> {
     }
 
     /// Baut die Schleifen im aeussersten Rumpf, der alle Indizes kennt.
-    fn hoisted(&mut self, acc: Acc, mut over: Vec<Over>, x: NodeId, at: &[Ix]) -> Res<ValId> {
+    fn hoisted(&mut self, acc: Acc, over: Vec<Over>, x: NodeId, at: &[Ix]) -> Res<ValId> {
         let level = at.iter().map(|e| self.level(e)).max().unwrap_or(0);
         self.record(at, level);
         let deeper = self.frames.split_off(level + 1);
-        // Reihenfolge im Speicher, wenn `x` selbst ein Puffer ist.
-        if self.r.is_buffer(x) {
-            let order = self.r.order(x);
-            over.sort_by_key(|o| order.iter().position(|&a| a == o.axis));
-        }
         let v = if self.lanes && !self.frames.iter().any(|f| f.lane) {
             self.fold_lanes(acc, &over, x, at)
         } else {

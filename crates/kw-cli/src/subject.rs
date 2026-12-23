@@ -1,8 +1,9 @@
 use crate::case::Case;
 use crate::oracle::Oracle;
 use kw_interp::{Platform, Tensor, run_program};
+use kw_ir::Graph;
 use kw_ir::loops::parse_kernel;
-use kw_passes::{Options, lower};
+use kw_passes::{Options, lower_fixed};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -59,6 +60,11 @@ impl Against {
     }
 }
 
+/// Eingaben, die in der Pruefung als fest gelten.
+pub fn every_second(g: &Graph) -> Vec<usize> {
+    (1..g.input_types().len()).step_by(2).collect()
+}
+
 struct Loops(Options);
 
 impl Subject for Loops {
@@ -69,7 +75,7 @@ impl Subject for Loops {
     }
 
     fn run(&mut self, case: &Case) -> Result<Vec<Tensor>, RunError> {
-        let p = lower(&case.graph, self.0).map_err(rejected)?;
+        let p = lower_fixed(&case.graph, &every_second(&case.graph), self.0).map_err(rejected)?;
         for k in &p.kernels {
             if parse_kernel(&k.to_string()).as_ref() != Ok(k) {
                 return Err(rejected(format!("Round-Trip verletzt:\n{k}")));

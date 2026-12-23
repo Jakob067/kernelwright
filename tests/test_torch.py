@@ -454,6 +454,52 @@ class Gpu(Case):
         self.assertEqual([f(x).tolist() for _ in range(3)], [[1] * 3, [2] * 3, [3] * 3])
         self.assertEqual(m.calls.item(), 3)
 
+    def test_frozen_weights_follow_every_change(self):
+        """Mit `freezing` wird Umgepacktes wiederverwendet, aber nie, nachdem sich ein Gewicht geaendert hat."""
+        torch.manual_seed(0)
+        model = nn.Sequential(nn.Conv2d(3, 32, 3, padding=1), nn.BatchNorm2d(32), nn.ReLU(), nn.Conv2d(32, 8, 3))
+        model = model.eval().to("mps")
+        x = torch.randn(2, 3, 16, 16, device="mps")
+        f = torch.no_grad()(torch.compile(model, backend="kernelwright", options={"freezing": True}))
+        conv, norm = model[0], model[1]
+
+        def swap():
+            conv.weight = nn.Parameter(torch.randn_like(conv.weight))
+
+        def set_data():
+            conv.weight.data = torch.randn_like(conv.weight)
+
+        def twice():  # der erste neue Tensor ist wieder frei, bevor der zweite seinen Speicher bekommt
+            swap()
+            swap()
+        changes = {
+            "nichts": lambda: None,
+            "in place": lambda: conv.weight.mul_(-2),
+            "Buffer": lambda: norm.running_mean.add_(0.5),
+            "load_state_dict": lambda: model.load_state_dict({k: v * 1.5 for k, v in model.state_dict().items()}),
+            "neuer Parameter": swap,
+            "neue Daten": set_data,
+            "zweimal neu": twice,
+        }
+        with torch.no_grad():
+            for name, change in changes.items():
+                with self.subTest(name):
+                    before = f(x)
+                    prepared = kw.counters["Vorbereitungen"]
+                    change()
+                    got, want = f(x), model(x)
+                    self.assertLess((got - want).abs().max().item(), 1e-4 * want.abs().max().item())
+                    if name == "nichts":
+                        self.assertEqual(kw.counters["Vorbereitungen"], prepared)
+                    else:
+                        self.assertGreater((got - before).abs().max().item(), 1e-3 * want.abs().max().item())
+                    self.assertEqual(f(x).tolist(), got.tolist())
+        self.assertGreater(kw.counters["Vorbereitungen"], 5)
+
+    def test_unknown_options_are_an_error(self):
+        x = torch.ones(2, device="mps")
+        self.refuses("Optionen unbekannt: freezin", lambda a: a + 1, x, options={"freezin": True})
+
     def test_empty_tensors(self):
         f = self.compiled(lambda a: (a * 2, a.sum(0)))
         y, total = f(torch.empty(0, 3, device="mps"))

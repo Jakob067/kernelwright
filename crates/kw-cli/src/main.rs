@@ -8,7 +8,7 @@ use kw_cli::subject::{Against, Recorded};
 use kw_codegen::msl;
 use kw_interp::Platform;
 use kw_ir::{Graph, Op, format_scalar, parse, verify};
-use kw_passes::{Options, lower};
+use kw_passes::{Options, lower_fixed};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -26,7 +26,9 @@ kw kernels SEED|DATEI                  abgesenkte Kernel und ihren Metal-Quellte
 Optionen:
   --against torch|loops|metal          Gegenseite: PyTorch auf der CPU (Standard), die abgesenkte
                                        Schleifen-IR im Interpreter oder die GPU
-  --skip PASS,...                      Passes weglassen: parallelize, tiles, fuse, reuse oder all
+  --skip PASS,...                      Passes weglassen: parallelize, tiles, layout, fuse, prepare,
+                                       reuse oder all
+  --fixed A..B                         fuer profile und kernels: Eingaben, die gleich bleiben
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
 /// Hoechstanteil unentscheidbarer Elemente je Lauf (DECISIONS.md, D8).
@@ -57,6 +59,7 @@ fn command(args: &[String]) -> Result<bool, String> {
     };
     let mut positional = Vec::new();
     let mut it = rest.iter();
+    let mut fixed: Vec<usize> = Vec::new();
     while let Some(a) = it.next() {
         let mut value = || it.next().ok_or(format!("{a} braucht einen Wert"));
         match a.as_str() {
@@ -65,6 +68,12 @@ fn command(args: &[String]) -> Result<bool, String> {
                 let (from, to) = v.split_once("..").ok_or("--seeds A..B")?;
                 let num = |s: &str| s.parse().map_err(|_| format!("Seed '{s}'"));
                 cfg.seeds = num(from)?..num(to)?;
+            }
+            "--fixed" => {
+                let v = value()?;
+                let (from, to) = v.split_once("..").ok_or("--fixed A..B")?;
+                let num = |s: &str| s.parse().map_err(|_| format!("Eingabe '{s}'"));
+                fixed = (num(from)?..num(to)?).collect();
             }
             "--jobs" => cfg.jobs = value()?.parse().map_err(|_| "--jobs N")?,
             "--python" => python = value()?.into(),
@@ -97,12 +106,15 @@ fn command(args: &[String]) -> Result<bool, String> {
         }
         #[cfg(target_os = "macos")]
         ("profile", [what]) => {
-            print!("{}", kw_cli::profile::profile(&graph(what)?, options)?);
+            print!(
+                "{}",
+                kw_cli::profile::profile(&graph(what)?, &fixed, options)?
+            );
             Ok(true)
         }
         ("kernels", [what]) => {
             let graph = graph(what)?;
-            let p = lower(&graph, options).map_err(|e| e.to_string())?;
+            let p = lower_fixed(&graph, &fixed, options).map_err(|e| e.to_string())?;
             print!("{graph}");
             for (i, b) in p.buffers.iter().enumerate() {
                 println!("Puffer {i}: {}[{}] {:?}", b.dtype, b.len, b.slot);

@@ -42,11 +42,13 @@ impl<B: Backend> Executable<B> {
         &self.program
     }
 
-    /// Bindet Puffer an die Starts des Programms, in Ausfuehrungsreihenfolge.
+    /// Bindet Puffer an die Starts des Programms, in Ausfuehrungsreihenfolge. `prepare`: mit den
+    /// vorbereitenden; noetig beim ersten Lauf und immer, wenn sich feste Eingaben geaendert haben.
     pub fn calls<'a>(
         &'a self,
         inputs: &'a [B::Buffer],
         outputs: &'a [B::Buffer],
+        prepare: bool,
     ) -> Result<Vec<Call<'a, B>>, RuntimeError> {
         for (expected, got) in [
             (self.program.inputs.len(), inputs.len()),
@@ -70,7 +72,8 @@ impl<B: Backend> Executable<B> {
             }
             Ok(to)
         };
-        let launches = self.program.launches.iter();
+        let skipped = if prepare { 0 } else { self.program.prepared };
+        let launches = self.program.launches.iter().skip(skipped);
         launches
             .map(|l| {
                 let (pipeline, grid) = &self.pipelines[l.kernel];

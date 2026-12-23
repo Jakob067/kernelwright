@@ -45,6 +45,11 @@ pub struct Program {
     pub buffers: Vec<Buffer>,
     pub kernels: Vec<Kernel>,
     pub launches: Vec<Launch>,
+    /// Eingaben, die zwischen zwei Laeufen gleich bleiben (Gewichte).
+    pub fixed: Vec<usize>,
+    /// So viele Starts am Anfang haengen nur von `fixed` ab. Sie laufen einmal, alle spaeteren bei
+    /// jedem Lauf.
+    pub prepared: usize,
 }
 
 impl Program {
@@ -90,6 +95,11 @@ pub enum ProgramError {
         a: usize,
         b: usize,
     },
+    /// Vorbereitender Start haengt von einer veraenderlichen Eingabe ab oder schreibt eine Ausgabe.
+    Prepared {
+        launch: usize,
+        buffer: usize,
+    },
     /// Vorbelegung bei Ein- oder Ausgabe oder mit falschem Datentyp.
     Fill {
         buffer: usize,
@@ -116,6 +126,12 @@ impl fmt::Display for ProgramError {
             Self::Slot(s) => write!(f, "{s:?} passt nicht zu genau einem Puffer"),
             Self::NeverWritten { buffer } => write!(f, "Puffer {buffer} wird nie geschrieben"),
             Self::Overlap { a, b } => write!(f, "Puffer {a} und {b} ueberschreiben sich"),
+            Self::Prepared { launch, buffer } => {
+                write!(
+                    f,
+                    "Start {launch} soll nur einmal laufen, benutzt aber Puffer {buffer}"
+                )
+            }
             Self::Fill { buffer } => write!(f, "Puffer {buffer}: Vorbelegung unzulaessig"),
         }
     }
@@ -167,6 +183,16 @@ pub fn verify_program(p: &Program) -> Result<(), ProgramError> {
                 return Err(ProgramError::ReadBeforeWrite { launch, buffer });
             }
         }
+        let changes = |&&b: &&usize| match p.buffers[b].slot {
+            Slot::Input(i) => !p.fixed.contains(&i),
+            Slot::Output(_) => true,
+            Slot::Temp { .. } => false,
+        };
+        if launch < p.prepared
+            && let Some(&buffer) = l.args.iter().find(changes)
+        {
+            return Err(ProgramError::Prepared { launch, buffer });
+        }
         for (_, (_, &buffer)) in args().filter(|(_, (m, _))| m.writable) {
             if matches!(p.buffers[buffer].slot, Slot::Input(_)) {
                 return Err(ProgramError::WritesInput { launch, buffer });
@@ -182,7 +208,7 @@ pub fn verify_program(p: &Program) -> Result<(), ProgramError> {
     verify_memory(p)
 }
 
-/// Spielt die Starts durch und merkt sich, wem jedes Stueck des Blocks zuletzt gehoerte. Jeder Leser
+/// Spielt zwei Laeufe durch und merkt sich, wem jedes Stueck des Blocks zuletzt gehoerte. Jeder Leser
 /// muss seinen Puffer noch ganz vorfinden, und kein Start schreibt in etwas, das er liest.
 fn verify_memory(p: &Program) -> Result<(), ProgramError> {
     let range = |b: usize| match p.buffers[b].slot {
@@ -206,7 +232,7 @@ fn verify_memory(p: &Program) -> Result<(), ProgramError> {
         }
     }
     let mut intact = vec![true; p.buffers.len()];
-    for l in &p.launches {
+    for l in p.launches.iter().chain(p.launches.iter().skip(p.prepared)) {
         let params = || p.kernels[l.kernel].mems.iter().zip(&l.args);
         let written = || params().filter(|(m, _)| m.writable).map(|(_, &b)| b);
         for (_, &a) in params().filter(|(m, _)| !m.writable) {

@@ -10,8 +10,8 @@ pub struct Schedule {
     /// Reduktionen auf die Spuren einer SIMD-Gruppe verteilen. `None`: wenn die reduzierte Achse
     /// die im Speicher zusammenhaengende ist.
     pub lanes: Option<bool>,
-    /// Zeilen x Spalten je Kachel.
-    pub tile: [i64; 2],
+    /// Zeilen x Spalten je Kachel. `None`: die Groesse, die am wenigsten Rand mitrechnet.
+    pub tile: Option<[i64; 2]>,
 }
 
 impl Default for Schedule {
@@ -21,7 +21,7 @@ impl Default for Schedule {
             tiles: true,
             threads: 256,
             lanes: None,
-            tile: [16, 32],
+            tile: None,
         }
     }
 }

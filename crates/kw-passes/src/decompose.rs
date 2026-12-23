@@ -17,10 +17,13 @@ pub struct Decomposed {
     pub inline: HashSet<NodeId>,
     /// Summenknoten der Matmul und Conv.
     pub contractions: HashMap<NodeId, Contraction>,
+    /// `stored` mit den neuen Nummern.
+    pub stored: HashSet<NodeId>,
 }
 
-/// Vorbedingung: `g` ist verifiziert. Nachbedingung: kein Composite, gleiche Ein- und Ausgabetypen.
-pub fn decompose(g: &Graph) -> Result<Decomposed, IrError> {
+/// Vorbedingung: `g` ist verifiziert, `stored` sind Views darin. Nachbedingung: kein Composite, gleiche
+/// Ein- und Ausgabetypen.
+pub fn decompose(g: &Graph, stored: &HashSet<NodeId>) -> Result<Decomposed, IrError> {
     let mut graph = Graph::new();
     let mut inline = HashSet::new();
     let mut contractions = HashMap::new();
@@ -52,6 +55,7 @@ pub fn decompose(g: &Graph) -> Result<Decomposed, IrError> {
         graph,
         inline,
         contractions,
+        stored: stored.iter().map(|s| map[s.index()]).collect(),
     })
 }
 

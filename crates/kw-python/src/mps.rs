@@ -3,7 +3,7 @@
 
 use crate::graph::Graph;
 use kw_ir::Ty;
-use kw_passes::{Options, lower};
+use kw_passes::{Options, lower_fixed};
 use kw_runtime::{Backend, Call, Metal, RuntimeError};
 use objc2::{msg_send, runtime::AnyObject};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
@@ -201,15 +201,15 @@ unsafe impl Sync for Executable {}
 #[pymethods]
 impl Executable {
     #[new]
-    #[pyo3(signature = (graph, *, skip = Vec::new()))]
-    fn new(py: Python<'_>, graph: &Graph, skip: Vec<String>) -> PyResult<Self> {
+    #[pyo3(signature = (graph, *, fixed = Vec::new(), skip = Vec::new()))]
+    fn new(py: Python<'_>, graph: &Graph, fixed: Vec<usize>, skip: Vec<String>) -> PyResult<Self> {
         let gpu = Gpu::get(py)?;
         let graph = &graph.0;
         let outputs = graph.outputs().iter().map(|&o| graph.ty(o));
         let inputs = graph.input_types().into_iter();
         let options = Options::without(skip.iter().map(String::as_str))
             .map_err(|p| PyTypeError::new_err(format!("Pass '{p}' unbekannt")))?;
-        let program = lower(graph, options).map_err(error)?;
+        let program = lower_fixed(graph, &fixed, options).map_err(error)?;
         Ok(Self {
             program: kw_runtime::Executable::new(&gpu.metal, program).map_err(error)?,
             inputs: inputs
@@ -222,12 +222,15 @@ impl Executable {
     }
 
     /// Reiht das Programm bei PyTorch ein, ohne auf die GPU zu warten. Prueft jeden Tensor gegen
-    /// Datentyp und Form des Graphen; `outputs` werden ueberschrieben.
+    /// Datentyp und Form des Graphen; `outputs` werden ueberschrieben. `prepare`: siehe
+    /// `kw_runtime::Executable::calls`.
+    #[pyo3(signature = (inputs, outputs, prepare = true))]
     fn run(
         &self,
         py: Python<'_>,
         inputs: Vec<Bound<'_, PyAny>>,
         outputs: Vec<Bound<'_, PyAny>>,
+        prepare: bool,
     ) -> PyResult<()> {
         let gpu = Gpu::get(py)?;
         let bind = |what: &str, tensors: &[Bound<'_, PyAny>], want: &[Signature]| {
@@ -246,7 +249,10 @@ impl Executable {
         };
         let inputs = bind("Eingabe", &inputs, &self.inputs)?;
         let outputs = bind("Ausgabe", &outputs, &self.outputs)?;
-        let calls = self.program.calls(&inputs, &outputs).map_err(error)?;
+        let calls = self
+            .program
+            .calls(&inputs, &outputs, prepare)
+            .map_err(error)?;
         if calls.is_empty() {
             return Ok(());
         }
@@ -255,10 +261,22 @@ impl Executable {
         py.detach(move || job.submit()).map_err(error)
     }
 
-    /// Zahl der Kernelstarts je Ausfuehrung.
+    /// Zahl der Kernelstarts je Ausfuehrung, ohne die vorbereitenden.
     #[getter]
     fn launches(&self) -> usize {
-        self.program.program().launches.len()
+        self.program.program().launches.len() - self.prepared()
+    }
+
+    /// Zahl der vorbereitenden Kernelstarts.
+    #[getter]
+    fn prepared(&self) -> usize {
+        self.program.program().prepared
+    }
+
+    /// Groesse des Speichers fuer Zwischenergebnisse in Byte.
+    #[getter]
+    fn temp_bytes(&self) -> u64 {
+        self.program.program().temp_bytes()
     }
 
     /// (Datentyp, Form) je Ausgabe, passend fuer `torch.empty`.

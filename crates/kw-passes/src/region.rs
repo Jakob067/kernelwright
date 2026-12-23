@@ -1,5 +1,6 @@
 //! Ein Kernel als Teil des Graphen: was er schreibt, was er laedt, was er selbst berechnet.
 
+use crate::cost::estimate;
 use crate::decompose::Contraction;
 use crate::kernel::Builder;
 use crate::program::LowerError;
@@ -7,9 +8,6 @@ use crate::schedule::Schedule;
 use kw_ir::loops::{Ix, Kernel, Ranges};
 use kw_ir::{Graph, NodeId, Op, ViewOp};
 use std::collections::{BTreeSet, HashMap, HashSet};
-
-/// Achsenreihenfolge im Speicher, aussen zuerst. Ohne Eintrag: wie in der Shape.
-pub type Layouts = HashMap<NodeId, Box<[u8]>>;
 
 /// Was ein Kernel schreibt. `copy`: der Wert steht schon in einem Puffer oder braucht keinen (View,
 /// Konstante) und wird in eine Ausgabe kopiert; sonst wird der Knoten hier berechnet.
@@ -33,7 +31,8 @@ pub struct Region<'a> {
     /// Views mit eigenem Puffer. Ein Pad schreibt nur sein Inneres, der Rand steht schon da.
     pub stored_views: HashSet<NodeId>,
     pub contractions: &'a HashMap<NodeId, Contraction>,
-    pub layouts: Layouts,
+    /// Knoten, die nur von festen Eingaben abhaengen: ihre Kernel laufen einmal statt bei jedem Lauf.
+    pub fixed: HashSet<NodeId>,
 }
 
 impl Region<'_> {
@@ -42,30 +41,14 @@ impl Region<'_> {
         match self.graph.node(n).op {
             Op::Input(_) => true,
             Op::Const(_) => false,
-            Op::View(..) => self.stored_views.contains(&n),
+            Op::View(..) => self.stored_views.contains(&n) && !self.inline.contains(&n),
             _ => !self.inline.contains(&n),
         }
     }
 
     /// Schritt je Achse im Puffer des Knotens.
     pub fn strides(&self, n: NodeId) -> Vec<i64> {
-        let dims = self.graph.dims(n);
-        let natural: Vec<u8> = (0..dims.len() as u8).collect();
-        let order = self.layouts.get(&n).map_or(&natural[..], |l| &l[..]);
-        let (mut s, mut step) = (vec![1; dims.len()], 1);
-        for &a in order.iter().rev() {
-            s[usize::from(a)] = step;
-            step *= dims[usize::from(a)] as i64;
-        }
-        s
-    }
-
-    /// Achsen des Knotens in Speicherreihenfolge.
-    pub fn order(&self, n: NodeId) -> Vec<usize> {
-        let rank = self.graph.dims(n).len();
-        let natural = || (0..rank).collect();
-        let stored = self.layouts.get(&n);
-        stored.map_or_else(natural, |l| l.iter().map(|&a| usize::from(a)).collect())
+        strides(self.graph.dims(n))
     }
 
     /// Knoten, ueber dessen Elemente der Kernel laeuft: der gepaddete Tensor statt des Pads.
@@ -76,33 +59,24 @@ impl Region<'_> {
         }
     }
 
-    /// Schritte im Zielpuffer. Ausgaben liegen immer wie in der Shape.
-    pub fn stored_strides(&self, root: Root) -> Vec<i64> {
-        if !root.copy {
-            return self.strides(root.node);
-        }
-        let dims = self.graph.dims(root.node);
-        let mut s = vec![1; dims.len()];
-        for i in (1..dims.len()).rev() {
-            s[i - 1] = s[i] * dims[i] as i64;
-        }
-        s
-    }
-
     /// Schreibt `root` in einen eigenen Puffer. Vorbedingung: `root` hat mindestens ein Element.
     pub fn kernel(&self, root: Root, s: &Schedule) -> Result<Lowered, LowerError> {
+        let mut tiled = None;
         if s.tiles
             && let [c] = self.contractions_in(root)[..]
-            && let Some(k) = Builder::new(self).tiled(root, c, s)?
         {
-            return Ok(k);
+            tiled = Builder::new(self).tiled(root, c, s)?;
         }
         // Der sequenzielle Kernel zeigt, wovon die Reduktionen abhaengen und was sie laden.
         let naive = Builder::new(self).sequential(root)?;
-        if !s.parallel {
-            return Ok(naive.lowered);
-        }
-        Builder::new(self).parallel(root, &naive, s)
+        let loops = if s.parallel {
+            Builder::new(self).parallel(root, &naive, s)?
+        } else {
+            naive.lowered
+        };
+        // Kacheln rechnen immer volle Breite; bei einem Kanal je Gruppe sind Schleifen schneller.
+        let faster = |t: &Lowered| estimate(&t.kernel) <= estimate(&loops.kernel);
+        Ok(tiled.filter(faster).unwrap_or(loops))
     }
 
     /// Kontraktionen, die der Kernel selbst rechnet.
@@ -177,11 +151,15 @@ pub fn shift(at: &[Ix], by: &[u64], r: &impl Ranges) -> Vec<Ix> {
 
 /// Zeilenweise Nummer des Elements `at`.
 pub fn flat(at: &[Ix], dims: &[u64], r: &impl Ranges) -> Ix {
-    let mut strides = vec![1; dims.len()];
+    Ix::sum(at.iter().zip(strides(dims)), 0, r)
+}
+
+fn strides(dims: &[u64]) -> Vec<i64> {
+    let mut s = vec![1; dims.len()];
     for i in (1..dims.len()).rev() {
-        strides[i - 1] = strides[i] * dims[i] as i64;
+        s[i - 1] = s[i] * dims[i] as i64;
     }
-    Ix::sum(at.iter().zip(strides), 0, r)
+    s
 }
 
 /// Umkehrung von `flat`.

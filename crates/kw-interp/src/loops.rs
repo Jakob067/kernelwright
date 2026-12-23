@@ -29,7 +29,8 @@ impl fmt::Display for MemoryError {
 
 type Res<T> = Result<T, InterpError>;
 
-/// Fuehrt ein Programm in der Reihenfolge seiner Starts aus, jede Schleife sequenziell.
+/// Fuehrt ein Programm in der Reihenfolge seiner Starts aus, jede Schleife sequenziell. Gibt es
+/// vorbereitende Starts, folgt ein zweiter Lauf ohne sie, und dessen Ausgaben zaehlen.
 pub fn run_program(p: &Program, inputs: &[Tensor]) -> Res<Vec<Tensor>> {
     verify_program(p)?;
     if p.inputs.len() != inputs.len() {
@@ -52,8 +53,16 @@ pub fn run_program(p: &Program, inputs: &[Tensor]) -> Res<Vec<Tensor>> {
             Slot::Output(_) | Slot::Temp { .. } => vec![None; b.len as usize],
         });
     }
-    for l in &p.launches {
+    let again = if p.prepared > 0 {
+        &p.launches[p.prepared..]
+    } else {
+        &[]
+    };
+    for l in p.launches.iter().chain(again) {
         let k = &p.kernels[l.kernel];
+        for (m, &b) in k.mems.iter().zip(&l.args).filter(|(m, _)| m.writable) {
+            buffers[b] = vec![None; m.len as usize];
+        }
         // Schreibbare Puffer sind disjunkt von allen gelesenen, das prueft der Verifier.
         let mems = l.args.iter().map(|&b| std::mem::take(&mut buffers[b]));
         let mut m = Machine {

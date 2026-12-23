@@ -1,7 +1,9 @@
 //! Welche Knoten einen Puffer bekommen und welcher Kernel ihn schreibt.
 
+use crate::cost::estimate;
 use crate::decompose::{Decomposed, decompose};
 use crate::fuse::fuse;
+use crate::layout::{Laid, layout};
 use crate::memory::plan;
 use crate::region::{Region, Root};
 use crate::schedule::Schedule;
@@ -17,6 +19,9 @@ use std::fmt;
 /// Indexrechnung weit unter 2^63.
 const MAX_ELEMENTS: u64 = 1 << 40;
 
+/// Laengste erlaubte Laufzeit eines Kernels nach Schaetzung.
+const MAX_SECONDS: u64 = 10;
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum LowerError {
     Ir(IrError),
@@ -30,6 +35,9 @@ pub enum LowerError {
     NoNeutral(Acc),
     /// Der Rest des Kernels braucht andere Elemente eines Matrixprodukts als das eigene.
     Unfusable,
+    /// Geschaetzte Laufzeit eines Kernels in Sekunden. Metal bricht ihn nicht zuverlaessig ab, und
+    /// solange er laeuft, steht die GPU fuer den ganzen Rechner fast still.
+    TooSlow(u64),
     /// Ein Pass hat seine Nachbedingung verletzt; mit dem Text des Kernels.
     Kernel(KernelError, String),
     Program(ProgramError),
@@ -44,6 +52,9 @@ impl fmt::Display for LowerError {
             Self::Composite(n) => write!(f, "%{}: Composite nicht zerlegt", n.0),
             Self::ComputedInput(n) => write!(f, "%{}: Eingabe ohne Puffer", n.0),
             Self::NoNeutral(a) => write!(f, "{} auf {} hat kein Neutrales", a.op.name(), a.dtype),
+            Self::TooSlow(s) => {
+                write!(f, "ein Kernel liefe etwa {s} s, erlaubt sind {MAX_SECONDS}")
+            }
             Self::Unfusable => write!(f, "Knoten passen nicht in einen Kernel"),
             Self::Kernel(e, k) => write!(f, "Absenkung erzeugt ungueltigen Kernel: {e}\n{k}"),
             Self::Program(e) => write!(f, "Absenkung erzeugt ungueltiges Programm: {e}"),
@@ -66,8 +77,12 @@ pub struct Options {
     pub parallelize: bool,
     /// Ohne: Matmul und Conv laufen als gewoehnliche Schleifen.
     pub tiles: bool,
+    /// Ohne: Faltungen lesen und schreiben NCHW.
+    pub layout: bool,
     /// Ohne: jeder Rechenknoten bekommt seinen eigenen Kernel und Puffer.
     pub fuse: bool,
+    /// Ohne: auch was nur von festen Eingaben abhaengt, laeuft bei jedem Lauf.
+    pub prepare: bool,
     /// Ohne: jedes Zwischenergebnis hat eigenen Speicher.
     pub reuse: bool,
 }
@@ -77,7 +92,9 @@ impl Default for Options {
         Self {
             parallelize: true,
             tiles: true,
+            layout: true,
             fuse: true,
+            prepare: true,
             reuse: true,
         }
     }
@@ -88,7 +105,9 @@ impl Options {
     pub const NONE: Self = Self {
         parallelize: false,
         tiles: false,
+        layout: false,
         fuse: false,
+        prepare: false,
         reuse: false,
     };
 
@@ -97,7 +116,9 @@ impl Options {
         match name {
             "parallelize" => Some(&mut self.parallelize),
             "tiles" => Some(&mut self.tiles),
+            "layout" => Some(&mut self.layout),
             "fuse" => Some(&mut self.fuse),
+            "prepare" => Some(&mut self.prepare),
             "reuse" => Some(&mut self.reuse),
             _ => None,
         }
@@ -119,11 +140,27 @@ impl Options {
 /// Vorbedingung: `g` ist verifiziert. Nachbedingung: `verify_program` nimmt das Ergebnis an, und
 /// jeder Ausgabepuffer enthaelt den Wert der Graph-Ausgabe innerhalb der Schranken aus D8.
 pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
+    lower_fixed(g, &[], options)
+}
+
+/// Wie `lower`; der Aufrufer verspricht, dass die Eingaben `fixed` zwischen zwei Laeufen gleich
+/// bleiben oder er die vorbereitenden Starts wiederholt.
+pub fn lower_fixed(g: &Graph, fixed: &[usize], options: Options) -> Result<Program, LowerError> {
+    let fixed = if options.prepare { fixed } else { &[] };
+    let laid = if options.layout {
+        layout(g)?
+    } else {
+        Laid {
+            graph: g.clone(),
+            stored: HashSet::new(),
+        }
+    };
     let Decomposed {
         graph,
         inline,
         contractions,
-    } = decompose(g)?;
+        stored,
+    } = decompose(&laid.graph, &laid.stored)?;
     let sizes = graph.nodes().iter().map(|n| n.ty.shape.numel());
     if let Some(n) = sizes.max().filter(|&n| n > MAX_ELEMENTS) {
         return Err(LowerError::TooLarge(n));
@@ -131,9 +168,9 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
     let region = Region {
         graph: &graph,
         inline,
-        stored_views: HashSet::new(),
+        stored_views: stored,
         contractions: &contractions,
-        layouts: HashMap::new(),
+        fixed: only_from(&graph, fixed),
     };
     let mut l = Lowering {
         p: Program {
@@ -143,6 +180,7 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
                 .iter()
                 .map(|&o| graph.ty(o).clone())
                 .collect(),
+            fixed: fixed.to_vec(),
             ..Program::default()
         },
         region,
@@ -172,7 +210,8 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
         if graph.ty(o).shape.numel() == 0 {
             continue;
         }
-        if l.region.is_buffer(node) && !l.buffers.contains_key(&node) {
+        let computed = !matches!(graph.node(node).op, Op::View(..));
+        if computed && l.region.is_buffer(node) && !l.buffers.contains_key(&node) {
             l.buffers.insert(node, b);
             wanted.insert(node);
             roots.push(Root { node, copy: false });
@@ -200,6 +239,9 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
     }
     launches.reverse();
     l.p.launches = launches;
+    if options.prepare {
+        prepare(&mut l.p);
+    }
     plan(&mut l.p, options.reuse);
     if cfg!(debug_assertions) {
         verify_program(&l.p).map_err(LowerError::Program)?;
@@ -217,12 +259,18 @@ struct Lowering<'a> {
 
 impl Lowering<'_> {
     fn buffer(&mut self, n: NodeId, slot: Slot) -> usize {
-        let ty = self.region.graph.ty(n);
+        let node = self.region.graph.node(n);
+        let ty = &node.ty;
+        // Ein gespeicherter Rand wird nur einmal gefuellt; Kernel schreiben das Innere.
+        let fill = match (&node.op, slot) {
+            (Op::View(ViewOp::Pad { value, .. }, _), Slot::Temp { .. }) => Some(*value),
+            _ => None,
+        };
         self.p.buffers.push(Buffer {
             dtype: ty.dtype,
             len: ty.shape.numel() as i64,
             slot,
-            fill: None,
+            fill,
         });
         self.p.buffers.len() - 1
     }
@@ -236,6 +284,10 @@ impl Lowering<'_> {
     ) -> Result<Launch, LowerError> {
         let lowered = self.region.kernel(root, &self.schedule)?;
         let k = checked(lowered.kernel)?;
+        let seconds = estimate(&k);
+        if seconds > MAX_SECONDS as f64 {
+            return Err(LowerError::TooSlow(seconds as u64));
+        }
         let mut args = Vec::new();
         for s in lowered.sources {
             let b = match self.buffers.get(&s) {
@@ -259,6 +311,58 @@ impl Lowering<'_> {
         }
         Ok(Launch { kernel, args })
     }
+}
+
+/// Zieht alle Starts nach vorn, die nur feste Eingaben und einander lesen und keine Ausgabe schreiben.
+fn prepare(p: &mut Program) {
+    let mut known: Vec<bool> = p
+        .buffers
+        .iter()
+        .map(|b| matches!(b.slot, Slot::Input(i) if p.fixed.contains(&i)))
+        .collect();
+    let (mut once, mut always) = (Vec::new(), Vec::new());
+    for l in std::mem::take(&mut p.launches) {
+        let mems = &p.kernels[l.kernel].mems;
+        let args = || mems.iter().zip(&l.args);
+        let stays = args().all(|(m, &b)| {
+            if m.writable {
+                matches!(p.buffers[b].slot, Slot::Temp { .. })
+            } else {
+                known[b]
+            }
+        });
+        if stays {
+            for (_, &b) in args().filter(|(m, _)| m.writable) {
+                known[b] = true;
+            }
+            once.push(l);
+        } else {
+            always.push(l);
+        }
+    }
+    p.prepared = once.len();
+    p.launches = once;
+    p.launches.extend(always);
+}
+
+/// Knoten, die von mindestens einer der Eingaben `fixed` und von keiner anderen abhaengen.
+fn only_from(g: &Graph, fixed: &[usize]) -> HashSet<NodeId> {
+    let mut found = HashSet::new();
+    let mut constant = HashSet::new();
+    for (id, n) in g.ids().zip(g.nodes()) {
+        let of = n.op.operands();
+        let is_fixed = match n.op {
+            Op::Input(i) => fixed.contains(&(i as usize)),
+            _ => of.iter().any(|o| found.contains(o)),
+        };
+        let known = |o: &NodeId| found.contains(o) || constant.contains(o);
+        if is_fixed && of.iter().all(known) {
+            found.insert(id);
+        } else if !matches!(n.op, Op::Input(_)) && of.iter().all(|o| constant.contains(o)) {
+            constant.insert(id);
+        }
+    }
+    found
 }
 
 fn checked(k: Kernel) -> Result<Kernel, LowerError> {

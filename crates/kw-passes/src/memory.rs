@@ -11,7 +11,7 @@ struct Life {
     /// Erster und letzter Start, der den Puffer benutzt.
     from: usize,
     to: usize,
-    /// Vorbelegte Puffer behalten ihren Inhalt ueber alle Laeufe.
+    /// Vorbelegte und vorbereitete Puffer behalten ihren Inhalt ueber alle Laeufe.
     kept: bool,
 }
 
@@ -36,6 +36,9 @@ pub fn plan(p: &mut Program, reuse: bool) {
             to: uses.next_back().unwrap_or(from),
             kept: b.fill.is_some(),
         });
+    }
+    for l in &mut lives {
+        l.kept |= l.from < p.prepared && l.to >= p.prepared;
     }
     lives.sort_by_key(|l| std::cmp::Reverse(l.bytes));
     let mut placed: Vec<(u64, &Life)> = Vec::new();

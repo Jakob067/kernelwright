@@ -3,7 +3,7 @@
 ## Vom Graphen zum Programm
 1. `decompose` löst Composite auf und merkt sich die Summenknoten von Matmul/Conv (`Contraction`).
 2. `split` teilt lange Reduktionen mit wenigen Ergebnissen in zwei Stufen, sonst liefe alles in einem Thread.
-3. `layout` gibt Zwischenpuffern eine Achsenreihenfolge. Conv-Eingaben liegen als NHWC, damit Fensterspalte und Kanal eine zusammenhängende Achse sind.
+3. `layout` speichert Conv-Eingaben als NHWC mit festem Rand und Gewichte als OHWI, damit Fensterspalte und Kanal eine zusammenhängende Achse sind (D41).
 4. `fuse` entscheidet je Knoten: eigener Puffer oder am Verwendungsort berechnen.
 5. `kernel` baut je Puffer einen Kernel mit festem Plan (`Schedule`); D sucht später über genau diesen Plan.
 6. `memory` legt Zwischenpuffer mit getrennter Lebensdauer übereinander.

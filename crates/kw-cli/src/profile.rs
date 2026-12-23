@@ -2,7 +2,7 @@
 
 use kw_interp::Tensor;
 use kw_ir::{DType, FloatFormat, Graph, Scalar, Ty};
-use kw_passes::{Options, estimate, lower};
+use kw_passes::{Options, estimate, lower_fixed};
 use kw_runtime::{Backend, Call, Executable, Metal};
 use std::fmt::Write;
 use std::time::Duration;
@@ -64,9 +64,10 @@ fn values(ty: &Ty) -> Result<Tensor, String> {
     Tensor::new(ty.clone(), data).map_err(|e| e.to_string())
 }
 
-pub fn profile(g: &Graph, options: Options) -> Result<String, String> {
+/// `fixed`: Eingaben, die zwischen zwei Laeufen gleich bleiben.
+pub fn profile(g: &Graph, fixed: &[usize], options: Options) -> Result<String, String> {
     let device = Metal::new().map_err(|e| e.to_string())?;
-    let p = lower(g, options).map_err(|e| e.to_string())?;
+    let p = lower_fixed(g, fixed, options).map_err(|e| e.to_string())?;
     let e = Executable::new(&device, p).map_err(|e| e.to_string())?;
     let p = e.program();
     let alloc = |t: &Ty| {
@@ -81,15 +82,18 @@ pub fn profile(g: &Graph, options: Options) -> Result<String, String> {
         inputs.push(b);
     }
     let outputs: Vec<_> = p.outputs.iter().map(alloc).collect::<Result<_, _>>()?;
-    let calls = e.calls(&inputs, &outputs).map_err(|e| e.to_string())?;
+    let calls = e
+        .calls(&inputs, &outputs, true)
+        .map_err(|e| e.to_string())?;
     // Einmal ganz, damit jeder Kernel gueltige Zwischenergebnisse liest.
     device.run(&calls).map_err(|e| e.to_string())?;
     let mut out = String::from("Start Kernel  gemessen/us  Minimum/us  geschaetzt/us  Puffer\n");
     let mut total = [0.0; 3];
     for (i, ([median, min], l)) in times(&device, &calls)?.iter().zip(&p.launches).enumerate() {
         let guess = estimate(&p.kernels[l.kernel]);
+        let once = i < p.prepared;
         for (t, x) in total.iter_mut().zip([*median, *min, guess]) {
-            *t += x * 1e6;
+            *t += if once { 0.0 } else { x * 1e6 };
         }
         let args: Vec<String> = l
             .args
@@ -98,9 +102,33 @@ pub fn profile(g: &Graph, options: Options) -> Result<String, String> {
             .collect();
         let (median, min, guess) = (median * 1e6, min * 1e6, guess * 1e6);
         let row = format!("{median:>12.2} {min:>11.2} {guess:>14.2}");
-        writeln!(out, "{i:>5} {:>6} {row}  {}", l.kernel, args.join(", ")).ok();
+        let note = if once { "einmal: " } else { "" };
+        writeln!(
+            out,
+            "{i:>5} {:>6} {row}  {note}{}",
+            l.kernel,
+            args.join(", ")
+        )
+        .ok();
     }
+    // Dasselbe als Ganzes: Unterschied zur Summe sind Wechsel zwischen Kerneln und kalte Caches.
+    let whole = |n: usize| {
+        let mut s = Vec::new();
+        for _ in 0..ROUNDS {
+            let run: Vec<Call<Metal>> = (0..n).flat_map(|_| calls[p.prepared..].to_vec()).collect();
+            let t = device.run(&run).map_err(|e| e.to_string())?;
+            s.push(t.as_secs_f64() / n as f64 * 1e6);
+        }
+        s.sort_by(f64::total_cmp);
+        Ok::<_, String>(s[s.len() / 2])
+    };
+    let (one, many) = (whole(1)?, whole(8)?);
+    writeln!(
+        out,
+        "Am Stueck    {one:>12.2} einzeln, {many:.2} achtmal hintereinander"
+    )
+    .ok();
     let [median, min, guess] = total;
-    writeln!(out, "Summe        {median:>12.2} {min:>11.2} {guess:>14.2}").ok();
+    writeln!(out, "Je Lauf      {median:>12.2} {min:>11.2} {guess:>14.2}").ok();
     Ok(out)
 }

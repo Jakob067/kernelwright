@@ -16,6 +16,9 @@ use std::collections::{BTreeSet, HashMap};
 /// So viele Puffer bindet Metal hoechstens an einen Kernel.
 const MAX_BUFFERS: usize = 31;
 
+/// Ueber so viele Laeufe verteilt sich eine Vorbereitung.
+const RUNS: f64 = 1000.0;
+
 /// Vorbedingung: `outputs` sind die Kernel, die Ausgaben schreiben, jeder mit mindestens einem
 /// Element. Nachbedingung: nur `region.inline` waechst; Knoten aus `outputs` ohne `copy` behalten
 /// ihren Puffer.
@@ -29,7 +32,7 @@ pub fn fuse(region: &mut Region, outputs: &[Root], s: &Schedule) -> Result<(), L
     // Kernel, die nach heutigem Stand laufen, mit geschaetzter Zeit.
     let mut kernels: HashMap<Root, f64> = HashMap::new();
     for &r in outputs {
-        kernels.insert(r, cost(region, r, s)?);
+        kernels.insert(r, cost(region, r, outputs, s)?);
     }
     let nodes: Vec<NodeId> = region.graph.ids().collect();
     for &node in nodes.iter().rev() {
@@ -42,12 +45,12 @@ pub fn fuse(region: &mut Region, outputs: &[Root], s: &Schedule) -> Result<(), L
         if users.is_empty() || region.graph.ty(node).shape.numel() == 0 {
             continue;
         }
-        let alone = cost(region, own, s)?;
+        let alone = cost(region, own, outputs, s)?;
         let before: f64 = users.iter().map(|u| kernels[u]).sum::<f64>() + alone;
         region.inline.insert(node);
         let fused: Vec<(Root, f64)> = users
             .iter()
-            .map(|&u| Ok((u, cost(region, u, s)?)))
+            .map(|&u| Ok((u, cost(region, u, outputs, s)?)))
             .collect::<Result<_, LowerError>>()?;
         if fused.iter().map(|(_, c)| c).sum::<f64>() <= before {
             kernels.extend(fused);
@@ -59,10 +62,17 @@ pub fn fuse(region: &mut Region, outputs: &[Root], s: &Schedule) -> Result<(), L
     Ok(())
 }
 
-fn cost(region: &Region, root: Root, s: &Schedule) -> Result<f64, LowerError> {
+fn cost(region: &Region, root: Root, outputs: &[Root], s: &Schedule) -> Result<f64, LowerError> {
     let k = region.kernel(root, s)?.kernel;
     let fits = k.mems.len() <= MAX_BUFFERS;
-    Ok(if fits { estimate(&k) } else { f64::INFINITY })
+    // Was nur einmal laeuft, verteilt sich auf viele Laeufe. Nie 0: sonst waere dort jede noch so
+    // teure Doppelarbeit umsonst. Ausgaben schreibt jeder Lauf neu.
+    let once = !root.copy && region.fixed.contains(&root.node) && !outputs.contains(&root);
+    Ok(match (fits, once) {
+        (false, _) => f64::INFINITY,
+        (true, true) => estimate(&k) / RUNS,
+        (true, false) => estimate(&k),
+    })
 }
 
 /// Kernel, die den Puffer von `n` laden, auch hinter Views und schon fusionierten Knoten.

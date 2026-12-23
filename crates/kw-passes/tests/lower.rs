@@ -7,7 +7,7 @@ use kw_ir::loops::{
     Exec, Kernel, Program, ProgramError, Slot, Stmt, verify_kernel, verify_program,
 };
 use kw_ir::{DType, Graph, Scalar, Ty, parse, verify};
-use kw_passes::{LowerError, Options, lower};
+use kw_passes::{LowerError, Options, estimate, lower, lower_fixed};
 
 const SEQUENTIAL: Options = Options::NONE;
 
@@ -29,7 +29,7 @@ fn slots(p: &Program) -> Vec<Slot> {
 fn agrees(g: &Graph, inputs: &[Tensor]) {
     let values = eval(g, inputs).unwrap();
     let allowed = bounds(g, &values, Platform::TorchCpu).unwrap();
-    for skip in ["all", "fuse,tiles", "fuse", "tiles", ""] {
+    for skip in ["all", "fuse,tiles", "fuse", "tiles", "layout", ""] {
         let options = Options::without(skip.split_terminator(',')).unwrap();
         let p = lower(g, options).unwrap();
         let got = run_program(&p, inputs).unwrap();
@@ -465,4 +465,138 @@ fn lifetimes_collide(p: &Program) -> bool {
             _ => false,
         })
     })
+}
+
+/// Ein Tensor, den zwei Faltungen mit verschiedenem Rand und zwei andere Knoten lesen, dazu eine 1x1-
+/// und eine Gruppenfaltung. Er liegt einmal im Speicher, mit dem groessten Rand, und keine Kachel
+/// fragt den Rand ab.
+#[test]
+fn convolution_inputs_are_stored_once_with_their_margin() {
+    let conv = "dilation=[1, 1] groups";
+    let g = graph(&format!(
+        "%0 = input 0 : f32[2, 4, 6, 5]\n%1 = input 1 : f32[3, 4, 3, 3]\n\
+         %2 = input 2 : f32[3, 4, 1, 1]\n%3 = input 3 : f32[4, 2, 3, 3]\n\
+         %4 = exp %0 : f32[2, 4, 6, 5]\n\
+         %5 = pad lo=[0, 0, 1, 1] hi=[0, 0, 1, 1] value=0.0 %4 : f32[2, 4, 8, 7]\n\
+         %6 = conv2d stride=[1, 1] {conv}=1 %5, %1 : f32[2, 3, 6, 5]\n\
+         %7 = conv2d stride=[1, 1] {conv}=1 %4, %2 : f32[2, 3, 6, 5]\n\
+         %8 = pad lo=[0, 0, 0, 2] hi=[0, 0, 1, 0] value=0.0 %4 : f32[2, 4, 7, 7]\n\
+         %9 = conv2d stride=[2, 1] {conv}=2 %8, %3 : f32[2, 4, 3, 5]\n\
+         %10 = add %6, %7 : f32[2, 3, 6, 5]\n\
+         %11 = neg %4 : f32[2, 4, 6, 5]\n\
+         return %10, %9, %11, %4"
+    ));
+    let wave = |dims: &[u64], w: f32| floats(dims, |i| (i as f32 * w).sin());
+    let inputs = [
+        wave(&[2, 4, 6, 5], 0.7),
+        wave(&[3, 4, 3, 3], 1.3),
+        wave(&[3, 4, 1, 1], 0.9),
+        wave(&[4, 2, 3, 3], 1.7),
+    ];
+    agrees(&g, &inputs);
+    let p = lower(&g, Options::without(["fuse"]).unwrap()).unwrap();
+    let margins: Vec<i64> = p
+        .buffers
+        .iter()
+        .filter(|b| b.fill.is_some())
+        .map(|b| b.len)
+        .collect();
+    assert_eq!(margins, [2 * (1 + 6 + 1) * (2 + 5 + 1) * 4]);
+    let tiles: Vec<String> = p.kernels.iter().map(Kernel::to_string).collect();
+    let tiles: Vec<&String> = tiles.iter().filter(|k| k.contains("tile a0")).collect();
+    assert!(tiles.len() >= 2, "{tiles:?}");
+    assert!(!tiles.iter().any(|k| k.contains("inside")), "{tiles:?}");
+}
+
+/// Der Rand bleibt ueber mehrere Laeufe gleich dem Fuellwert: niemand schreibt ihn, und kein anderer
+/// Puffer liegt darauf.
+#[test]
+fn a_stored_margin_belongs_to_one_buffer() {
+    let g = graph(
+        "%0 = input 0 : f32[1, 2, 8, 8]\n%1 = input 1 : f32[2, 2, 3, 3]\n\
+         %2 = pad lo=[0, 0, 1, 1] hi=[0, 0, 1, 1] value=0.0 %0 : f32[1, 2, 10, 10]\n\
+         %3 = conv2d stride=[1, 1] dilation=[1, 1] groups=1 %2, %1 : f32[1, 2, 8, 8]\n\
+         %4 = pad lo=[0, 0, 1, 1] hi=[0, 0, 1, 1] value=0.0 %3 : f32[1, 2, 10, 10]\n\
+         %5 = conv2d stride=[1, 1] dilation=[1, 1] groups=1 %4, %1 : f32[1, 2, 8, 8]\n\
+         %6 = matmul %5, %5 : f32[1, 2, 8, 8]\nreturn %6",
+    );
+    let p = lower(&g, Options::without(["fuse"]).unwrap()).unwrap();
+    let place = |b: &kw_ir::loops::Buffer| match b.slot {
+        Slot::Temp { offset } => Some(offset..offset + b.bytes()),
+        _ => None,
+    };
+    let filled: Vec<usize> = (0..p.buffers.len())
+        .filter(|&b| p.buffers[b].fill.is_some())
+        .collect();
+    assert_eq!(filled.len(), 2);
+    for &a in &filled {
+        let r = place(&p.buffers[a]).unwrap();
+        for b in (0..p.buffers.len()).filter(|&b| b != a) {
+            let clash = place(&p.buffers[b]).is_some_and(|o| o.start < r.end && r.start < o.end);
+            assert!(!clash, "Puffer {a} und {b}");
+        }
+    }
+}
+
+/// Was nur von festen Eingaben abhaengt, laeuft einmal; der Verifier nimmt keinen Start als
+/// vorbereitend an, der eine veraenderliche Eingabe liest oder eine Ausgabe schreibt.
+#[test]
+fn fixed_work_is_prepared_once() {
+    let g = graph(
+        "%0 = input 0 : f32[1, 32, 16, 16]\n%1 = input 1 : f32[32, 32, 3, 3]\n\
+         %2 = conv2d stride=[1, 1] dilation=[1, 1] groups=1 %0, %1 : f32[1, 32, 14, 14]\n\
+         return %2",
+    );
+    let count = |p: &Program| (p.prepared, p.launches.len());
+    let moving = lower(&g, Options::default()).unwrap();
+    let mut p = lower_fixed(&g, &[1], Options::default()).unwrap();
+    assert_eq!((count(&moving), count(&p)), ((0, 2), (1, 2)));
+    let skipped = lower_fixed(&g, &[1], Options::without(["prepare"]).unwrap()).unwrap();
+    assert_eq!(skipped.prepared, 0);
+    p.prepared = 2;
+    let e = verify_program(&p).unwrap_err();
+    assert!(matches!(e, ProgramError::Prepared { .. }), "{e}");
+    p.prepared = 1;
+    p.fixed = vec![0];
+    assert!(verify_program(&p).is_err());
+}
+
+/// Eine Kette von Faltungen, die nur von festen Eingaben abhaengt. Vorbereiten kostet je Lauf fast
+/// nichts, darf die Faltungen aber trotzdem nicht ineinander rechnen.
+#[test]
+fn prepared_work_is_not_multiplied_by_fusion() {
+    let mut text =
+        "%0 = input 0 : f32[1, 32, 32, 32]\n%1 = input 1 : f32[32, 32, 3, 3]\n".to_owned();
+    let mut x = 0;
+    for i in 0..6 {
+        let (p, c) = (2 + 2 * i, 3 + 2 * i);
+        text += &format!(
+            "%{p} = pad lo=[0, 0, 1, 1] hi=[0, 0, 1, 1] value=0.0 %{x} : f32[1, 32, 34, 34]\n\
+             %{c} = conv2d stride=[1, 1] dilation=[1, 1] groups=1 %{p}, %1 : f32[1, 32, 32, 32]\n"
+        );
+        x = c;
+    }
+    let g = graph(
+        &(text
+            + "%14 = input 2 : f32[1, 32, 32, 32]\n\
+         %15 = add %13, %14 : f32[1, 32, 32, 32]\nreturn %15"),
+    );
+    let p = lower_fixed(&g, &[0, 1], Options::default()).unwrap();
+    assert!(p.prepared >= 6, "{} vorbereitend", p.prepared);
+    let slowest = p.kernels.iter().map(estimate).fold(0.0, f64::max);
+    assert!(slowest < 1e-3, "{slowest} s");
+}
+
+/// Vier Tangens auf 2^40 Elementen haelt keine GPU aus; das darf sie nie erreichen.
+#[test]
+fn endless_kernels_are_refused() {
+    let ty = "f32[4194304, 262144]";
+    let g = graph(&format!(
+        "%0 = input 0 : f32[4194304, 1]\n%1 = input 1 : f32[1, 262144]\n\
+         %2 = expand %0 : {ty}\n%3 = expand %1 : {ty}\n%4 = mul %2, %3 : {ty}\n\
+         %5 = tanh %4 : {ty}\n%6 = tanh %5 : {ty}\n%7 = tanh %6 : {ty}\n%8 = tanh %7 : {ty}\n\
+         %9 = reduce.sum axes=[1] %8 : f32[4194304]\nreturn %9"
+    ));
+    let e = lower(&g, Options::default()).unwrap_err();
+    assert!(matches!(e, LowerError::TooSlow(_)), "{e}");
 }

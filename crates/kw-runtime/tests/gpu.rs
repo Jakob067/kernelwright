@@ -29,6 +29,7 @@ fn copy_from(from: i64) -> Program {
             kernel: 0,
             args: vec![0, 1],
         }],
+        ..Program::default()
     }
 }
 
@@ -41,7 +42,7 @@ fn run(gpu: &Metal, p: Program) -> Result<Vec<u8>, RuntimeError> {
     let mut input = gpu.alloc(16)?;
     gpu.upload(&mut input, &values([1, 2, 3, 4]))?;
     let (inputs, outputs) = ([input], [gpu.alloc(16)?]);
-    let time = gpu.run(&e.calls(&inputs, &outputs)?)?;
+    let time = gpu.run(&e.calls(&inputs, &outputs, true)?)?;
     assert!(time.as_nanos() > 0);
     Ok(gpu.download(&outputs[0]))
 }
@@ -62,10 +63,10 @@ fn wrong_buffers_are_typed_errors() {
     let gpu = Metal::new().unwrap();
     let e = Executable::new(&gpu, copy_from(0)).unwrap();
     let buffer = |n| gpu.alloc(n).unwrap();
-    let missing = e.calls(&[], &[buffer(16)]).err();
+    let missing = e.calls(&[], &[buffer(16)], true).err();
     let (expected, got) = (1, 0);
     assert_eq!(missing, Some(RuntimeError::Arguments { expected, got }));
-    let small = e.calls(&[buffer(16)], &[buffer(15)]).err();
+    let small = e.calls(&[buffer(16)], &[buffer(15)], true).err();
     let (buffer, needs, has) = (1, 16, 15);
     let want = RuntimeError::BufferTooSmall { buffer, needs, has };
     assert_eq!(small, Some(want));
