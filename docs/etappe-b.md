@@ -14,7 +14,7 @@ Die Prüfung selbst ist geprüft: 14 von 14 eingebauten Fehlern gefunden, drei a
 ## 2. Messwerte
 | | kernelwright | Eager MPS | Inductor |
 |---|---|---|---|
-| Aufwand je Aufruf, winziger Kernel (`bench/probes/launch.py`) | 15 µs | 1 µs | 6 µs |
+| Aufwand je Aufruf, `-abs(x)` auf 8 Elementen (`bench/probes/launch.py`) | 15 µs | 1 µs (nur `neg`) | 6 µs |
 | MLP 784-512-256-10, Batch 64 (grob, Median aus 12) | 196 µs | 69 µs | 63 µs |
 | dasselbe, Batch 1024 | 2463 µs | 221 µs | 210 µs |
 
