@@ -532,6 +532,32 @@ impl Gen {
                 self.input(Ty::new(dtype, dims))?
             }
         };
+        // Oft mit Rand, oft mehrere Faltungen mit verschiedenem Rand auf demselben Tensor.
+        let uses = if self.rng.chance(30) { 2 } else { 1 };
+        for _ in 0..uses {
+            let x = if self.rng.chance(60) {
+                self.margin(x)?
+            } else {
+                x
+            };
+            self.convolve(x)?;
+        }
+        Ok(())
+    }
+
+    /// Rand um die raeumlichen Achsen, meist Nullen.
+    fn margin(&mut self, x: NodeId) -> Res<NodeId> {
+        let dtype = self.graph.ty(x).dtype;
+        let value = match Scalar::from_f64(dtype, 0.0) {
+            Some(zero) if self.rng.chance(80) => zero,
+            _ => self.value(dtype, 0),
+        };
+        let mut side = || [0, 0, self.rng.below(3), self.rng.below(3)].into();
+        let (lo, hi) = (side(), side());
+        Ok(self.graph.add(Op::View(ViewOp::Pad { lo, hi, value }, x))?)
+    }
+
+    fn convolve(&mut self, x: NodeId) -> Res<()> {
         let ty = self.graph.ty(x).clone();
         let d = ty.shape.dims();
         let groups = if self.rng.chance(40) { d[1] } else { 1 };
@@ -612,5 +638,30 @@ mod tests {
         let named = UnaryOp::ALL.len() + BinaryOp::ALL.len() + CmpOp::ALL.len();
         assert_eq!(ops.len(), named + ReduceOp::ALL.len() + 13, "{ops:?}");
         assert!(empty > 50 && unit > 500 && scalar > 100 && large >= 8);
+    }
+
+    /// `layout` haengt an Raendern und an mehreren Faltungen auf demselben Tensor. Vor dieser
+    /// Pruefung lagen nur 3 von 544 Faltungen hinter einem Rand.
+    #[test]
+    fn reaches_convolutions_with_shared_margins() {
+        let (mut padded, mut shared) = (0, 0);
+        for seed in 0..2000 {
+            let g = generate(seed).unwrap().graph;
+            let mut sources = HashSet::new();
+            for n in g.nodes() {
+                let Op::Composite(Composite::Conv2d { x, .. }) = n.op else {
+                    continue;
+                };
+                let source = match &g.node(x).op {
+                    Op::View(ViewOp::Pad { .. }, y) => {
+                        padded += 1;
+                        *y
+                    }
+                    _ => x,
+                };
+                shared += u64::from(!sources.insert(source));
+            }
+        }
+        assert!(padded > 100 && shared > 50, "{padded} {shared}");
     }
 }

@@ -28,7 +28,7 @@ Optionen:
                                        Schleifen-IR im Interpreter oder die GPU
   --skip PASS,...                      Passes weglassen: parallelize, tiles, layout, fuse, prepare,
                                        reuse oder all
-  --fixed A..B                         fuer profile und kernels: Eingaben, die gleich bleiben
+  --fixed N,A..B,...                   fuer profile und kernels: Eingaben, die gleich bleiben
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
 /// Hoechstanteil unentscheidbarer Elemente je Lauf (DECISIONS.md, D8).
@@ -70,10 +70,13 @@ fn command(args: &[String]) -> Result<bool, String> {
                 cfg.seeds = num(from)?..num(to)?;
             }
             "--fixed" => {
-                let v = value()?;
-                let (from, to) = v.split_once("..").ok_or("--fixed A..B")?;
                 let num = |s: &str| s.parse().map_err(|_| format!("Eingabe '{s}'"));
-                fixed = (num(from)?..num(to)?).collect();
+                for part in value()?.split(',') {
+                    match part.split_once("..") {
+                        Some((from, to)) => fixed.extend(num(from)?..num(to)?),
+                        None => fixed.push(num(part)?),
+                    }
+                }
             }
             "--jobs" => cfg.jobs = value()?.parse().map_err(|_| "--jobs N")?,
             "--python" => python = value()?.into(),
