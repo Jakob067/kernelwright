@@ -7,7 +7,7 @@ use kw_cli::mutate::MUTANTS;
 use kw_cli::subject::{Against, Recorded};
 use kw_codegen::msl;
 use kw_interp::Platform;
-use kw_ir::{Op, format_scalar};
+use kw_ir::{Graph, Op, format_scalar, parse, verify};
 use kw_passes::{Options, lower};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -25,7 +25,7 @@ kw kernels SEED|DATEI                  abgesenkte Kernel und ihren Metal-Quellte
 Optionen:
   --against torch|loops|metal          Gegenseite: PyTorch auf der CPU (Standard), die abgesenkte
                                        Schleifen-IR im Interpreter oder die GPU
-  --skip parallelize                   Pass weglassen, der die Schleifen auf Threads verteilt
+  --skip PASS,...                      Passes weglassen: parallelize, tiles oder all
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
 /// Hoechstanteil unentscheidbarer Elemente je Lauf (DECISIONS.md, D8).
@@ -69,10 +69,10 @@ fn command(args: &[String]) -> Result<bool, String> {
             "--python" => python = value()?.into(),
             "--oracle" => script = value()?.into(),
             "--against" => against = value()?,
-            "--skip" => match value()?.as_str() {
-                "parallelize" => options.parallelize = false,
-                p => return Err(format!("Pass '{p}' unbekannt oder nicht abschaltbar")),
-            },
+            "--skip" => {
+                options = Options::without(value()?.split(','))
+                    .map_err(|p| format!("Pass '{p}' unbekannt oder nicht abschaltbar"))?;
+            }
             s if s.starts_with("--") => return Err(format!("Option {s} unbekannt\n{USAGE}")),
             s => positional.push(s.to_owned()),
         }
@@ -95,12 +95,12 @@ fn command(args: &[String]) -> Result<bool, String> {
             Ok(true)
         }
         ("kernels", [what]) => {
-            let case = match what.parse() {
-                Ok(seed) => generate(seed)?,
-                Err(_) => load(what)?,
+            let graph = match what.parse() {
+                Ok(seed) => generate(seed)?.graph,
+                Err(_) => load_graph(what)?,
             };
-            let p = lower(&case.graph, options).map_err(|e| e.to_string())?;
-            print!("{}", case.graph);
+            let p = lower(&graph, options).map_err(|e| e.to_string())?;
+            print!("{graph}");
             for (i, b) in p.buffers.iter().enumerate() {
                 println!("Puffer {i}: {}[{}] {:?}", b.dtype, b.len, b.slot);
             }
@@ -141,6 +141,15 @@ fn judge_recorded(cfg: &Config, case: &str, outputs: &str) -> Result<bool, Strin
 fn load(file: &str) -> Result<Case, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     Case::from_text(&text).map_err(|e| format!("{file}: {e}"))
+}
+
+/// Graph einer Falldatei; die Eingabewerte duerfen fehlen.
+fn load_graph(file: &str) -> Result<Graph, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let lines = text.lines().filter(|l| !l.starts_with("data "));
+    let graph = parse(&lines.collect::<Vec<_>>().join("\n")).map_err(|e| format!("{file}: {e}"))?;
+    verify(&graph).map_err(|e| format!("{file}: {e}"))?;
+    Ok(graph)
 }
 
 fn describe(v: &Verdict) -> String {

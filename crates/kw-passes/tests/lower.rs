@@ -5,9 +5,9 @@
 use kw_interp::{Platform, Tensor, bounds, eval, run_program};
 use kw_ir::loops::{Exec, Kernel, Program, Slot, Stmt, verify_kernel};
 use kw_ir::{DType, Graph, Scalar, Ty, parse, verify};
-use kw_passes::{LowerError, Options, lower, parallelize};
+use kw_passes::{LowerError, Options, lower};
 
-const SEQUENTIAL: Options = Options { parallelize: false };
+const SEQUENTIAL: Options = Options::NONE;
 
 fn graph(text: &str) -> Graph {
     let g = parse(text).unwrap();
@@ -23,12 +23,13 @@ fn slots(p: &Program) -> Vec<Slot> {
     p.buffers.iter().map(|b| b.slot).collect()
 }
 
-/// Rechnet beide Varianten der Absenkung und vergleicht mit dem Graph-Interpreter.
+/// Rechnet alle Varianten der Absenkung und vergleicht mit dem Graph-Interpreter.
 fn agrees(g: &Graph, inputs: &[Tensor]) {
     let values = eval(g, inputs).unwrap();
     let allowed = bounds(g, &values, Platform::TorchCpu).unwrap();
-    for parallelize in [false, true] {
-        let p = lower(g, Options { parallelize }).unwrap();
+    for skip in ["all", "tiles", ""] {
+        let options = Options::without(skip.split_terminator(',')).unwrap();
+        let p = lower(g, options).unwrap();
         let got = run_program(&p, inputs).unwrap();
         for (t, o) in got.iter().zip(g.outputs()) {
             let want = values[o.index()].data();
@@ -144,13 +145,23 @@ fn long_sums_of_equal_values_stay_within_the_bound() {
 }
 
 /// Groesste Zahl von Rundungen, die ein Summand durchlaeuft: je Akkumulator eine Addition pro
-/// Durchlauf, die erste (0 + x) ist exakt.
+/// Durchlauf, die erste (0 + x) ist exakt. Spuren vereinigt ein Baum.
 fn depth(k: &Kernel, body: &[Stmt]) -> i64 {
     body.iter()
         .map(|s| match s {
             Stmt::Loop {
-                var, carries, body, ..
-            } if !carries.is_empty() => k.vars[var.index()] - 1 + depth(k, body),
+                var,
+                exec,
+                carries,
+                body,
+            } if !carries.is_empty() => {
+                let n = k.vars[var.index()] as u64;
+                let own = match exec {
+                    Exec::Lane => n.next_power_of_two().ilog2().into(),
+                    _ => n as i64 - 1,
+                };
+                own + depth(k, body)
+            }
             Stmt::Loop { body, .. } | Stmt::Let { body, .. } => depth(k, body),
             _ => 0,
         })
@@ -175,10 +186,12 @@ fn summation_depth_meets_the_tolerance() {
             "%0 = input 0 : f32{dims:?}\n%1 = reduce.sum axes={axes:?} %0 : f32[]\nreturn %1"
         ));
         let n: u64 = dims.iter().product();
-        let p = lower(&g, SEQUENTIAL).unwrap();
-        let d = depth(&p.kernels[0], &p.kernels[0].body);
-        let allowed = (n as f64 - 1.0).min(4.0 * (n as f64).sqrt());
-        assert!(d as f64 <= allowed, "{dims:?}: {d} > {allowed}");
+        for options in [SEQUENTIAL, Options::default()] {
+            let p = lower(&g, options).unwrap();
+            let d = depth(&p.kernels[0], &p.kernels[0].body);
+            let allowed = (n as f64 - 1.0).min(4.0 * (n as f64).sqrt());
+            assert!(d as f64 <= allowed, "{dims:?}: {d} > {allowed}");
+        }
     }
 }
 
@@ -214,14 +227,84 @@ fn collapsed_elementwise_kernels_have_linear_indices() {
     assert!(!text.contains("div("), "{text}");
 }
 
+/// Reduktionen entlang des Speichers laufen auf den 32 Spuren einer SIMD-Gruppe, quer dazu rechnet
+/// jeder Thread ein Ergebnis.
 #[test]
-fn full_reductions_stay_sequential() {
-    let g = graph("%0 = input 0 : f32[9]\n%1 = reduce.max axes=[0] %0 : f32[]\nreturn %1");
-    let k = &lower(&g, SEQUENTIAL).unwrap().kernels[0];
-    assert_eq!(&parallelize(k), k);
-    let parallel = |s: &Stmt| matches!(s, Stmt::Loop { exec, .. } if *exec != Exec::Seq);
-    assert!(!k.body.iter().any(parallel));
-    verify_kernel(k).unwrap();
+fn reductions_use_lanes_only_along_memory() {
+    for (n, axis, lanes) in [(9, 1, true), (32, 1, true), (100, 1, true), (100, 0, false)] {
+        let g = graph(&format!(
+            "%0 = input 0 : f32[{n}, {n}]\n%1 = reduce.sum axes=[{axis}] %0 : f32[{n}]\n\
+             %2 = reduce.max axes=[0] %1 : f32[]\nreturn %1, %2"
+        ));
+        agrees(&g, &[floats(&[n, n], |i| (i as f32).sin())]);
+        let p = lower(&g, Options::default()).unwrap();
+        assert_eq!(
+            p.kernels[p.launches[0].kernel].uses_simd(),
+            lanes,
+            "{n} {axis}"
+        );
+        p.kernels.iter().for_each(|k| verify_kernel(k).unwrap());
+    }
+}
+
+/// Regression: die Zeilen von %1 haben im Puffer von %0 keinen Schritt.
+#[test]
+fn repeated_operands_are_not_tiled() {
+    let g = graph(
+        "%0 = input 0 : f32[1, 2]\n%1 = expand %0 : f32[2, 2]\n%2 = input 1 : f32[2, 1]\n\
+         %3 = matmul %1, %2 : f32[2, 1]\nreturn %3",
+    );
+    agrees(
+        &g,
+        &[
+            floats(&[1, 2], |i| i as f32),
+            floats(&[2, 1], |i| 3.0 - i as f32),
+        ],
+    );
+}
+
+/// Matmul und Conv werden Kacheln, auch mit Rand, Stapel, Gruppen, Schrittweite und Achsen der
+/// Laenge 1; jede Kachel gehoert einer SIMD-Gruppe.
+#[test]
+fn contractions_become_tiles() {
+    for (shapes, op, tiled) in [
+        (["20, 7", "7, 33"], "matmul %0, %1 : f32[20, 33]", true),
+        (
+            ["3, 17, 5", "3, 5, 9"],
+            "matmul %0, %1 : f32[3, 17, 9]",
+            true,
+        ),
+        (["1, 5", "5, 40"], "matmul %0, %1 : f32[1, 40]", true),
+        (["4, 1", "1, 4"], "matmul %0, %1 : f32[4, 4]", true),
+        (
+            ["2, 8, 9, 9", "8, 1, 3, 3"],
+            "conv2d stride=[1, 1] dilation=[1, 1] groups=8 %0, %1 : f32[2, 8, 7, 7]",
+            true,
+        ),
+        (
+            ["2, 3, 9, 8", "5, 3, 3, 3"],
+            "conv2d stride=[2, 1] dilation=[1, 2] groups=1 %0, %1 : f32[2, 5, 4, 4]",
+            true,
+        ),
+    ] {
+        let [a, b] = shapes;
+        let g = graph(&format!(
+            "%0 = input 0 : f32[{a}]\n%1 = input 1 : f32[{b}]\n%2 = {op}\nreturn %2"
+        ));
+        let dims = |s: &str| {
+            s.split(", ")
+                .map(|d| d.parse().unwrap())
+                .collect::<Vec<u64>>()
+        };
+        let inputs = [
+            floats(&dims(a), |i| (i as f32).sin()),
+            floats(&dims(b), |i| (i as f32).cos()),
+        ];
+        agrees(&g, &inputs);
+        let p = lower(&g, Options::default()).unwrap();
+        let text = p.kernels[p.launches[p.launches.len() - 1].kernel].to_string();
+        assert_eq!(text.contains("tile a0"), tiled, "{op}\n{text}");
+    }
 }
 
 #[test]

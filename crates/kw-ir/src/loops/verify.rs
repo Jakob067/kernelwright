@@ -1,7 +1,10 @@
-use super::{AccId, Atom, Exec, Interval, Ix, Kernel, MemId, Ranges, Stmt, Val, ValId, VarId};
+use super::{
+    AccId, Atom, Exec, Interval, Ix, Kernel, LANES, MemId, Stmt, Tile, TileAxis, Val, ValId, VarId,
+};
 use crate::graph::{IrError, check_binary, check_compare, check_reduce, check_unary};
+use crate::op::ReduceOp;
 use crate::types::DType;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -51,6 +54,10 @@ pub enum KernelError {
         mem: MemId,
         reason: &'static str,
     },
+    Tile {
+        acc: AccId,
+        reason: &'static str,
+    },
     NoStore,
 }
 
@@ -84,6 +91,7 @@ impl fmt::Display for KernelError {
                 write!(f, "%{} vom Typ {dtype} ist kein Index", val.0)
             }
             Self::Access { mem, reason } => write!(f, "m{}: {reason}", mem.0),
+            Self::Tile { acc, reason } => write!(f, "Kachel a{}: {reason}", acc.0),
             Self::NoStore => write!(f, "Kernel ohne Store"),
         }
     }
@@ -107,6 +115,7 @@ pub fn verify_kernel(k: &Kernel) -> Res<()> {
         bound: vec![false; k.vars.len()],
         scope: Vec::new(),
         lets: HashMap::new(),
+        tiles: HashMap::new(),
         defined: vec![false; k.vals.len()],
         visible: Vec::new(),
         accs: vec![AccState::Fresh; k.accs.len()],
@@ -134,7 +143,7 @@ pub fn verify_kernel(k: &Kernel) -> Res<()> {
 
 struct Scope<'a> {
     var: VarId,
-    /// Art und getragene Akkumulatoren; `None` bei Let.
+    /// Art und getragene Akkumulatoren; `None` bei Let. Kachelachsen zaehlen als `Lane`.
     looped: Option<(Exec, &'a [AccId])>,
 }
 
@@ -145,6 +154,8 @@ struct Checker<'a> {
     scope: Vec<Scope<'a>>,
     /// Definition der offenen und geschlossenen Let-Variablen.
     lets: HashMap<VarId, &'a Ix>,
+    /// Kachelachsen, nach ihrer absoluten Variablen.
+    tiles: HashMap<VarId, &'a TileAxis>,
     defined: Vec<bool>,
     visible: Vec<ValId>,
     accs: Vec<AccState>,
@@ -204,7 +215,99 @@ impl<'a> Checker<'a> {
             Stmt::Def(v) => self.def(*v),
             Stmt::Store { mem, at, val } => self.store(*mem, at, *val),
             Stmt::Accumulate { acc, val } => self.accumulate(*acc, *val),
+            Stmt::Tile(t) => self.tile(t, closed),
         }
+    }
+
+    fn tile(&mut self, t: &'a Tile, closed: &mut Vec<AccId>) -> Res<()> {
+        let acc = t.acc;
+        let fail = |reason| Err(KernelError::Tile { acc, reason });
+        let mut loops = self.scope.iter().filter_map(|s| s.looped);
+        if !loops.any(|(e, _)| e == Exec::Simd) {
+            return fail("steht nicht in einer SIMD-Gruppe");
+        }
+        if loops.any(|(e, _)| e == Exec::Lane) {
+            return fail("steht in einer Lane-Schleife");
+        }
+        let a = self.k.accs.get(acc.index());
+        let a = a.ok_or(KernelError::Unknown("a", acc.0))?;
+        if (a.op, a.dtype) != (ReduceOp::Sum, DType::F32) {
+            return fail("summiert nur in f32");
+        }
+        if self.accs[acc.index()] != AccState::Fresh {
+            return fail("Akkumulator schon benutzt");
+        }
+        let depth = self.scope.len();
+        for x in [&t.rows, &t.cols] {
+            self.tile_axis(acc, x)?;
+        }
+        let body = self.scope.len();
+        for &var in t.over.iter().chain([&t.inner]) {
+            self.bind(var)?;
+            let looped = Some((Exec::Seq, &[][..]));
+            self.scope.push(Scope { var, looped });
+        }
+        let (rows, cols) = (t.rows.var, t.cols.var);
+        let operands = [
+            (&t.a, rows, [cols, t.cols.step]),
+            (&t.b, cols, [rows, t.rows.step]),
+        ];
+        let mut dtypes = Vec::new();
+        for ((mem, at), own, others) in operands {
+            let m = self.access(*mem, at)?;
+            if m.writable {
+                return fail("liest einen beschreibbaren Puffer");
+            }
+            dtypes.push(m.dtype);
+            let linear = at.linear_in(own).and_then(|(step, rest)| {
+                let (inner, rest) = rest.linear_in(t.inner)?;
+                let free = |v: &VarId| matches!(rest.linear_in(*v), Some((0, _)));
+                let own_step = if own == rows {
+                    t.rows.step
+                } else {
+                    t.cols.step
+                };
+                (free(&own_step) && others.iter().all(free)).then_some((step, inner))
+            });
+            match linear {
+                None => return fail("Operand ist nicht linear in seinen beiden Achsen"),
+                Some((s, i)) if s < 1 || i < 1 || (s != 1 && i != 1) => {
+                    return fail("ein Schritt muss 1 sein, der andere positiv");
+                }
+                Some(_) => {}
+            }
+        }
+        if dtypes[0] != dtypes[1] || !dtypes[0].is_float() {
+            return fail("Operanden brauchen denselben Gleitkommatyp");
+        }
+        self.scope.truncate(body);
+        self.accs[acc.index()] = AccState::Closed;
+        self.body(&t.body)?;
+        self.scope.truncate(depth);
+        closed.push(acc);
+        Ok(())
+    }
+
+    fn tile_axis(&mut self, acc: AccId, x: &'a TileAxis) -> Res<()> {
+        self.ix(&x.at)?;
+        self.bind(x.step)?;
+        self.bind(x.var)?;
+        // Jede Kachel beginnt im Bereich, keine ist leer.
+        if !x.at.range(self.k).within(self.k.vars[x.var.index()]) {
+            let reason = "Anfang liegt ausserhalb des Bereichs";
+            return Err(KernelError::Tile { acc, reason });
+        }
+        self.tiles.insert(x.var, x);
+        let looped = Some((Exec::Lane, &[][..]));
+        self.scope.push(Scope {
+            var: x.step,
+            looped,
+        });
+        self.scope.push(Scope {
+            var: x.var,
+            looped: None,
+        });
+        Ok(())
     }
 
     fn bind(&mut self, v: VarId) -> Res<()> {
@@ -226,7 +329,21 @@ impl<'a> Checker<'a> {
         let fail = |reason| Err(KernelError::Placement { var, reason });
         let axis = match exec {
             Exec::Seq => return Ok(()),
+            Exec::Lane => {
+                let mut outer = self.scope.iter().filter_map(|s| s.looped);
+                if !outer.any(|(e, _)| e == Exec::Simd) {
+                    return fail("Lane ausserhalb einer SIMD-Gruppe");
+                }
+                if outer.any(|(e, _)| e == Exec::Lane) {
+                    return fail("Lane innerhalb von Lane");
+                }
+                if self.k.vars[var.index()] > LANES {
+                    return fail("mehr Iterationen als Spuren");
+                }
+                return Ok(());
+            }
             Exec::Group(a) | Exec::Thread(a) => usize::from(a),
+            Exec::Simd => 0,
         };
         if axis > 2 {
             return fail("Achse groesser als 2");
@@ -238,9 +355,9 @@ impl<'a> Checker<'a> {
         for outer in &self.scope {
             match (outer.looped, exec) {
                 (Some((Exec::Group(a), _)), Exec::Group(b)) if a != b => {}
-                (Some((Exec::Group(_), _)), Exec::Thread(_)) => {}
+                (Some((Exec::Group(_), _)), Exec::Thread(_) | Exec::Simd) => {}
                 (Some((Exec::Thread(a), _)), Exec::Thread(b)) if a != b => {}
-                (Some((Exec::Group(_) | Exec::Thread(_), _)), _) => {
+                (Some((Exec::Group(_) | Exec::Thread(_) | Exec::Simd, _)), _) => {
                     return fail("Achse doppelt oder Group innerhalb von Thread");
                 }
                 _ => return fail("parallele Schleife innerhalb einer sequenziellen"),
@@ -264,8 +381,8 @@ impl<'a> Checker<'a> {
                 .accs
                 .get(acc.index())
                 .ok_or(KernelError::Unknown("a", acc.0))?;
-            if exec != Exec::Seq {
-                return fail("Reduktion ueber parallele Schleifen gibt es noch nicht");
+            if !matches!(exec, Exec::Seq | Exec::Lane) {
+                return fail("Reduktion nur ueber sequenzielle und Lane-Schleifen");
             }
             if opened.contains(&acc) {
                 return fail("doppelt genannt");
@@ -469,42 +586,128 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Trifft jede Belegung der offenen Schleifen eine eigene Adresse? Hinreichende Bedingung: nach
-    /// Einsetzen der Let-Variablen ist die Adresse affin, und jeder Koeffizient ist groesser als
-    /// alles, was die kleineren Terme zusammen erreichen (gemischtes Stellenwertsystem).
+    /// Trifft jede Belegung der offenen Schleifen eine eigene Adresse? Hinreichende Bedingung: Aus
+    /// der Adresse lassen sich ihre Terme ablesen, aus denen die Variablen und aus Let-Variablen
+    /// wieder deren Bestandteile, bis alle Schleifen bestimmt sind.
     fn injective(&self, at: &Ix) -> bool {
-        let mut at = at.clone();
-        while at
-            .terms()
+        let mut known = Vec::new();
+        self.determined(at, &mut known);
+        // Eine Variable mit nur einem Wert liegt auch ohne die Adresse fest.
+        for s in self
+            .scope
             .iter()
-            .any(|(a, _)| matches!(a, Atom::Var(v) if self.lets.contains_key(v)))
+            .filter(|s| self.k.vars[s.var.index()] == 1)
         {
-            at = at.map(
-                &|v| {
-                    self.lets
-                        .get(&v)
-                        .map_or_else(|| Ix::var(v), |e| (*e).clone())
-                },
-                &|v| v,
-                self.k,
-            );
-        }
-        let mut terms = Vec::new();
-        for (a, c) in at.terms() {
-            let Atom::Var(v) = a else { return false };
-            terms.push((c.unsigned_abs(), *v));
+            if let Some(e) = self.definition(s.var) {
+                self.determined(&e, &mut known);
+            }
         }
         let mut loops = self.scope.iter().filter(|s| s.looped.is_some());
-        let all_present = loops
-            .all(|s| self.k.vars[s.var.index()] == 1 || terms.iter().any(|(_, v)| *v == s.var));
+        loops.all(|s| self.k.vars[s.var.index()] == 1 || known.contains(&s.var))
+    }
+
+    fn definition(&self, v: VarId) -> Option<Ix> {
+        let known = self.lets.get(&v).map(|e| (*e).clone());
+        let tile = |t: &&TileAxis| Ix::sum([(&t.at, 1), (&Ix::var(t.step), 1)], 0, self.k);
+        known.or_else(|| self.tiles.get(&v).map(tile))
+    }
+
+    /// Ergaenzt die Variablen, die der Wert von `e` eindeutig festlegt.
+    fn determined(&self, e: &Ix, known: &mut Vec<VarId>) {
+        let mut e = e.clone();
+        let digits = loop {
+            if let Some(d) = digits(&e).filter(|d| self.readable(d)) {
+                break d;
+            }
+            let derived = |a: &Atom| matches!(a, Atom::Var(v) if self.definition(*v).is_some());
+            if !e.terms().iter().any(|(a, _)| derived(a)) {
+                return;
+            }
+            let replace = |v| self.definition(v).unwrap_or_else(|| Ix::var(v));
+            e = e.map(&replace, &|v| v, self.k);
+        };
+        for d in digits.keys() {
+            if !known.contains(&d.var) && self.complete(d.var, &digits) {
+                known.push(d.var);
+                if let Some(e) = self.definition(d.var) {
+                    self.determined(&e, known);
+                }
+            }
+        }
+    }
+
+    /// Legt die Summe jede Stelle fest? Ja, wenn jeder Koeffizient groesser ist als alles, was die
+    /// kleineren zusammen erreichen (gemischtes Stellenwertsystem).
+    fn readable(&self, digits: &BTreeMap<Digit, i64>) -> bool {
+        let mut terms: Vec<_> = digits
+            .iter()
+            .map(|(d, c)| {
+                let top = (self.k.vars[d.var.index()] - 1) / d.step;
+                let span = d.size.map_or(top, |n| top.min(n - 1));
+                (
+                    u128::from(c.unsigned_abs()),
+                    u128::from(span.unsigned_abs()),
+                )
+            })
+            .collect();
         terms.sort_unstable();
         let mut reach = 0u128;
-        all_present
-            && terms.iter().all(|(c, v)| {
-                let c = u128::from(*c);
-                let free = c > reach;
-                reach += c * (self.k.var(*v).max.unsigned_abs());
-                free
-            })
+        terms.iter().all(|(c, span)| {
+            let free = *c > reach;
+            reach = reach.saturating_add(c.saturating_mul(*span));
+            free
+        })
+    }
+
+    /// Ergeben die Stellen von `v` zusammen seinen ganzen Wert?
+    fn complete(&self, v: VarId, digits: &BTreeMap<Digit, i64>) -> bool {
+        let mut step = 1i64;
+        while step < self.k.vars[v.index()] {
+            let next = digits.keys().find(|d| d.var == v && d.step == step);
+            match next.map(|d| d.size) {
+                Some(None) => return true,
+                Some(Some(size)) => step = step.saturating_mul(size),
+                None => return false,
+            }
+        }
+        true
+    }
+}
+
+/// Stelle einer Variablen: (var / step) mod size, ohne `size` der ganze Quotient.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct Digit {
+    var: VarId,
+    step: i64,
+    size: Option<i64>,
+}
+
+/// `e` ohne Konstante als Summe von Stellen.
+fn digits(e: &Ix) -> Option<BTreeMap<Digit, i64>> {
+    let each = |(a, c): &(Atom, i64)| Some((digit(a)?, *c));
+    e.terms().iter().map(each).collect()
+}
+
+fn digit(a: &Atom) -> Option<Digit> {
+    let single = |e: &Ix| match (e.terms(), e.offset()) {
+        ([(a, 1)], 0) => digit(a).filter(|d| d.size.is_none()),
+        _ => None,
+    };
+    match a {
+        Atom::Var(var) => Some(Digit {
+            var: *var,
+            step: 1,
+            size: None,
+        }),
+        Atom::Div(e, n) => {
+            let d = single(e)?;
+            let step = d.step.checked_mul(*n)?;
+            Some(Digit { step, ..d })
+        }
+        Atom::Mod(e, n) => Some(Digit {
+            size: Some(*n),
+            ..single(e)?
+        }),
+        Atom::Clamp(..) | Atom::Data(_) => None,
     }
 }

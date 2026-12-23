@@ -1,14 +1,14 @@
 //! Welche Knoten einen Puffer bekommen und welcher Kernel ihn schreibt.
 
 use crate::decompose::{Decomposed, decompose};
-use crate::kernel::Region;
-use crate::schedule::parallelize;
+use crate::region::{Region, Root};
+use crate::schedule::Schedule;
 use kw_ir::loops::{
     Acc, Buffer, Kernel, KernelError, Launch, Program, ProgramError, Slot, verify_kernel,
     verify_program,
 };
 use kw_ir::{Graph, IrError, NodeId, Op, ViewOp};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 /// Groesster Tensor in Elementen, auch fuer Produkte innerhalb von Matmul/Conv. Haelt jede
@@ -26,8 +26,10 @@ pub enum LowerError {
     /// Eingaben werden geladen, nie berechnet.
     ComputedInput(NodeId),
     NoNeutral(Acc),
-    /// Ein Pass hat seine Nachbedingung verletzt.
-    Kernel(KernelError),
+    /// Der Rest des Kernels braucht andere Elemente eines Matrixprodukts als das eigene.
+    Unfusable,
+    /// Ein Pass hat seine Nachbedingung verletzt; mit dem Text des Kernels.
+    Kernel(KernelError, String),
     Program(ProgramError),
 }
 
@@ -40,7 +42,8 @@ impl fmt::Display for LowerError {
             Self::Composite(n) => write!(f, "%{}: Composite nicht zerlegt", n.0),
             Self::ComputedInput(n) => write!(f, "%{}: Eingabe ohne Puffer", n.0),
             Self::NoNeutral(a) => write!(f, "{} auf {} hat kein Neutrales", a.op.name(), a.dtype),
-            Self::Kernel(e) => write!(f, "Absenkung erzeugt ungueltigen Kernel: {e}"),
+            Self::Unfusable => write!(f, "Knoten passen nicht in einen Kernel"),
+            Self::Kernel(e, k) => write!(f, "Absenkung erzeugt ungueltigen Kernel: {e}\n{k}"),
             Self::Program(e) => write!(f, "Absenkung erzeugt ungueltiges Programm: {e}"),
         }
     }
@@ -59,25 +62,66 @@ impl From<IrError> for LowerError {
 pub struct Options {
     /// Ohne: jeder Kernel laeuft sequenziell in einem Thread.
     pub parallelize: bool,
+    /// Ohne: Matmul und Conv laufen als gewoehnliche Schleifen.
+    pub tiles: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { parallelize: true }
+        Self {
+            parallelize: true,
+            tiles: true,
+        }
+    }
+}
+
+impl Options {
+    /// Kein Pass: ein sequenzieller Kernel je Rechenknoten.
+    pub const NONE: Self = Self {
+        parallelize: false,
+        tiles: false,
+    };
+
+    /// Schalter zu einem Namen, fuer `--skip` und `skip=`.
+    pub fn pass(&mut self, name: &str) -> Option<&mut bool> {
+        match name {
+            "parallelize" => Some(&mut self.parallelize),
+            "tiles" => Some(&mut self.tiles),
+            _ => None,
+        }
+    }
+
+    /// Alles ausser den genannten Passes; `all` steht fuer jeden. Fehler: der unbekannte Name.
+    pub fn without<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<Self, &'a str> {
+        let mut o = Self::default();
+        for name in names {
+            match name {
+                "all" => o = Self::NONE,
+                name => *o.pass(name).ok_or(name)? = false,
+            }
+        }
+        Ok(o)
     }
 }
 
 /// Vorbedingung: `g` ist verifiziert. Nachbedingung: `verify_program` nimmt das Ergebnis an, und
 /// jeder Ausgabepuffer enthaelt den Wert der Graph-Ausgabe innerhalb der Schranken aus D8.
 pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
-    let Decomposed { graph, inline } = decompose(g)?;
+    let Decomposed {
+        graph,
+        inline,
+        contractions,
+    } = decompose(g)?;
     let sizes = graph.nodes().iter().map(|n| n.ty.shape.numel());
     if let Some(n) = sizes.max().filter(|&n| n > MAX_ELEMENTS) {
         return Err(LowerError::TooLarge(n));
     }
     let region = Region {
         graph: &graph,
-        inline: &inline,
+        inline,
+        stored_views: HashSet::new(),
+        contractions: &contractions,
+        layouts: HashMap::new(),
     };
     let mut l = Lowering {
         p: Program {
@@ -90,7 +134,11 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
             ..Program::default()
         },
         region,
-        options,
+        schedule: Schedule {
+            parallel: options.parallelize,
+            tiles: options.tiles,
+            ..Schedule::default()
+        },
         buffers: HashMap::new(),
         kernels: HashMap::new(),
     };
@@ -107,13 +155,13 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
     let mut copies = Vec::new();
     for (i, &o) in graph.outputs().iter().enumerate() {
         let b = l.buffer(o, Slot::Output(i));
-        let root = l.region.behind_reshapes(o);
+        let node = l.region.behind_reshapes(o);
         if graph.ty(o).shape.numel() == 0 {
             continue;
         }
-        if l.region.is_buffer(root) && !l.buffers.contains_key(&root) {
-            l.buffers.insert(root, b);
-            wanted.insert(root);
+        if l.region.is_buffer(node) && !l.buffers.contains_key(&node) {
+            l.buffers.insert(node, b);
+            wanted.insert(node);
         } else {
             copies.push((o, b));
         }
@@ -122,12 +170,12 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
     // Operanden haben kleinere Nummern: von hinten nach vorn sind beim Absenken eines Knotens alle
     // Leser bekannt, ungelesene Knoten fallen weg.
     let mut launches = Vec::new();
-    for &(o, b) in copies.iter().rev() {
-        launches.push(l.launch(o, true, b, &mut wanted)?);
+    for &(node, b) in copies.iter().rev() {
+        launches.push(l.launch(Root { node, copy: true }, b, &mut wanted)?);
     }
-    while let Some(n) = wanted.pop_last() {
-        let b = l.buffers[&n];
-        launches.push(l.launch(n, false, b, &mut wanted)?);
+    while let Some(node) = wanted.pop_last() {
+        let (root, b) = (Root { node, copy: false }, l.buffers[&node]);
+        launches.push(l.launch(root, b, &mut wanted)?);
     }
     launches.reverse();
     l.p.launches = launches;
@@ -140,7 +188,7 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
 struct Lowering<'a> {
     p: Program,
     region: Region<'a>,
-    options: Options,
+    schedule: Schedule,
     buffers: HashMap<NodeId, usize>,
     kernels: HashMap<Kernel, usize>,
 }
@@ -156,19 +204,15 @@ impl Lowering<'_> {
         self.p.buffers.len() - 1
     }
 
-    /// Start, der Knoten `n` nach Puffer `to` schreibt. Gelesene Knoten kommen nach `wanted`.
+    /// Start, der `root` nach Puffer `to` schreibt. Gelesene Knoten kommen nach `wanted`.
     fn launch(
         &mut self,
-        n: NodeId,
-        copy: bool,
+        root: Root,
         to: usize,
         wanted: &mut BTreeSet<NodeId>,
     ) -> Result<Launch, LowerError> {
-        let lowered = self.region.kernel(n, copy)?;
-        let mut k = checked(lowered.kernel)?;
-        if self.options.parallelize {
-            k = checked(parallelize(&k))?;
-        }
+        let lowered = self.region.kernel(root, &self.schedule)?;
+        let k = checked(lowered.kernel)?;
         let mut args = Vec::new();
         for s in lowered.sources {
             let b = match self.buffers.get(&s) {
@@ -196,7 +240,7 @@ impl Lowering<'_> {
 
 fn checked(k: Kernel) -> Result<Kernel, LowerError> {
     if cfg!(debug_assertions) {
-        verify_kernel(&k).map_err(LowerError::Kernel)?;
+        verify_kernel(&k).map_err(|e| LowerError::Kernel(e, k.to_string()))?;
     }
     Ok(k)
 }

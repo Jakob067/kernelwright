@@ -77,6 +77,10 @@ pub enum RuntimeError {
     },
     /// Die GPU hat den Befehlspuffer abgebrochen.
     Execution(String),
+    /// Der Kernel rechnet mit `LANES` Spuren je SIMD-Gruppe.
+    SimdWidth {
+        lanes: usize,
+    },
     /// Uebergebener Puffer oder Befehlspuffer gehoert zu einer anderen GPU.
     ForeignObject,
 }
@@ -93,6 +97,7 @@ impl fmt::Display for RuntimeError {
             }
             Self::Arguments { expected, got } => write!(f, "{got} statt {expected} Puffer"),
             Self::Execution(m) => write!(f, "Ausfuehrung abgebrochen: {m}"),
+            Self::SimdWidth { lanes } => write!(f, "SIMD-Gruppen haben hier {lanes} Spuren"),
             Self::ForeignObject => write!(f, "Objekt gehoert zu einer anderen GPU"),
         }
     }

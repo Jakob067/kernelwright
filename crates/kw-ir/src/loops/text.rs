@@ -17,7 +17,9 @@
 //! }
 //! ```
 
-use super::{Acc, AccId, Atom, Exec, Ix, Kernel, Mem, MemId, Stmt, Val, ValId, VarId};
+use super::{
+    Acc, AccId, Atom, Exec, Ix, Kernel, Mem, MemId, Stmt, Tile, TileAxis, Val, ValId, VarId,
+};
 use crate::op::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
 use crate::text::{ParseError, format_scalar, parse_scalar};
 use crate::types::DType;
@@ -56,6 +58,8 @@ impl fmt::Display for Exec {
         match self {
             Self::Group(a) => write!(f, "group.{a}"),
             Self::Thread(a) => write!(f, "thread.{a}"),
+            Self::Simd => f.write_str("simd"),
+            Self::Lane => f.write_str("lane"),
             Self::Seq => f.write_str("seq"),
         }
     }
@@ -129,6 +133,28 @@ impl Kernel {
                 },
                 Stmt::Store { mem, at, val } => writeln!(f, "m{}[{at}] <- %{}", mem.0, val.0)?,
                 Stmt::Accumulate { acc, val } => writeln!(f, "a{} <- %{}", acc.0, val.0)?,
+                Stmt::Tile(t) => {
+                    let (a, b) = (&t.a, &t.b);
+                    write!(f, "tile a{} = m{}[{}]", t.acc.0, a.0.0, a.1)?;
+                    writeln!(f, " x m{}[{}] {{", b.0.0, b.1)?;
+                    for (name, x) in [("rows", &t.rows), ("cols", &t.cols)] {
+                        let (step, var) = (x.step, x.var);
+                        write!(f, "{:n$}  {name} i{} in 0..{}", "", step.0, extent(step))?;
+                        writeln!(f, " to i{} in 0..{} from {}", var.0, extent(var), x.at)?;
+                    }
+                    for v in &t.over {
+                        writeln!(f, "{:n$}  over i{} in 0..{}", "", v.0, extent(*v))?;
+                    }
+                    writeln!(
+                        f,
+                        "{:n$}  inner i{} in 0..{}",
+                        "",
+                        t.inner.0,
+                        extent(t.inner)
+                    )?;
+                    self.print(f, &t.body, n + 2)?;
+                    writeln!(f, "{:n$}}}", "")?;
+                }
             }
         }
         Ok(())
@@ -275,7 +301,51 @@ impl Parser<'_> {
         Ok(VarId(v))
     }
 
+    fn tile_axis(&mut self, name: &str) -> Res<TileAxis> {
+        let line = self.next()?.to_owned();
+        let rest = line
+            .strip_prefix(name)
+            .ok_or(format!("'{name}' erwartet"))?;
+        let (step, rest) = rest.split_once(" to ").ok_or("' to ' fehlt")?;
+        let (var, at) = rest.split_once(" from ").ok_or("' from ' fehlt")?;
+        Ok(TileAxis {
+            step: self.range(step)?,
+            var: self.range(var)?,
+            at: index(at)?,
+        })
+    }
+
+    /// `acc = m0[ix] x m1[ix]`
+    fn tile(&mut self, head: &str) -> Res<Stmt> {
+        let (acc, operands) = head.split_once(" = ").ok_or("'=' fehlt")?;
+        let (a, b) = operands.split_once(" x ").ok_or("' x ' fehlt")?;
+        let (rows, cols) = (self.tile_axis("rows")?, self.tile_axis("cols")?);
+        let mut over = Vec::new();
+        let inner = loop {
+            let line = self.next()?.to_owned();
+            if let Some(l) = line.strip_prefix("over") {
+                over.push(self.range(l)?);
+            } else {
+                let l = line.strip_prefix("inner").ok_or("'inner' erwartet")?;
+                break self.range(l)?;
+            }
+        };
+        Ok(Stmt::Tile(Box::new(Tile {
+            rows,
+            cols,
+            over,
+            inner,
+            acc: AccId(id("a", acc)?),
+            a: element(a)?,
+            b: element(b)?,
+            body: self.body()?,
+        })))
+    }
+
     fn stmt(&mut self, line: &str) -> Res<Stmt> {
+        if let Some(l) = line.strip_prefix("tile ") {
+            return self.tile(l.strip_suffix(" {").ok_or("'{' fehlt")?);
+        }
         if let Some(l) = line.strip_prefix("for ") {
             let l = l.strip_suffix(" {").ok_or("'{' fehlt")?;
             let (l, carries) = l.split_once(" carries ").unwrap_or((l, ""));
@@ -283,6 +353,8 @@ impl Parser<'_> {
             let var = self.range(range)?;
             let exec = match exec.split_once('.') {
                 None if exec == "seq" => Exec::Seq,
+                None if exec == "simd" => Exec::Simd,
+                None if exec == "lane" => Exec::Lane,
                 Some(("group", a)) => Exec::Group(number(a)?),
                 Some(("thread", a)) => Exec::Thread(number(a)?),
                 _ => return Err(format!("Schleifenart '{exec}' unbekannt")),
@@ -346,9 +418,7 @@ fn value(s: &str, d: DType) -> Res<Val> {
             return Ok(Val::Const(c));
         }
         "load" => {
-            let at = rest.strip_suffix(']').and_then(|r| r.split_once('['));
-            let (m, at) = at.ok_or("load m[ix] erwartet")?;
-            let (mem, at) = (MemId(id("m", m)?), index(at)?);
+            let (mem, at) = element(rest)?;
             return Ok(Val::Load { mem, at });
         }
         "read" => return Ok(Val::Acc(AccId(id("a", rest)?))),
@@ -369,6 +439,13 @@ fn value(s: &str, d: DType) -> Res<Val> {
         _ => None,
     }
     .ok_or_else(unknown)
+}
+
+/// `m3[ix]`
+fn element(s: &str) -> Res<(MemId, Ix)> {
+    let at = s.strip_suffix(']').and_then(|r| r.split_once('['));
+    let (m, at) = at.ok_or_else(|| format!("'mN[ix]' erwartet, nicht '{s}'"))?;
+    Ok((MemId(id("m", m)?), index(at)?))
 }
 
 fn index(s: &str) -> Res<Ix> {

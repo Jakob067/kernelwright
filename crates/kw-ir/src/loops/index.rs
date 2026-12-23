@@ -89,6 +89,20 @@ impl Ix {
         self.terms.is_empty().then_some(self.offset)
     }
 
+    /// self = c*v + Rest. `None`, wenn `v` auch innerhalb von div, mod oder clamp vorkommt.
+    pub fn linear_in(&self, v: VarId) -> Option<(i64, Self)> {
+        let mut rest = self.clone();
+        let mut c = 0;
+        rest.terms.retain(|(a, k)| {
+            let hit = *a == Atom::Var(v);
+            c += if hit { *k } else { 0 };
+            !hit
+        });
+        let mut nested = false;
+        rest.visit(&mut |a| nested |= *a == Atom::Var(v));
+        (!nested).then_some((c, rest))
+    }
+
     /// Anzahl der Atome einschliesslich verschachtelter.
     fn size(&self) -> usize {
         let nested = |a: &Atom| match a {
@@ -155,8 +169,9 @@ impl Ix {
     }
 
     /// Macht aus c*(x mod n) + c*n*(x div n) wieder c*x: setzt x mod n = x - n*(x div n) ein und
-    /// behaelt das Ergebnis nur, wenn es kleiner ist und der Wertebereich nicht waechst. Bleibt
-    /// ein Teil von x div n mit negativem Koeffizienten stehen, waechst er.
+    /// behaelt das Ergebnis nur, wenn sich x div n ganz aufhebt, es kleiner ist und der Wertebereich
+    /// nicht waechst. Bliebe ein Teil von x div n stehen, waeren die Stellen von x nicht mehr
+    /// getrennt, und spaetere Divisionen liessen sich nicht vereinfachen.
     fn recombined(&self, r: &impl Ranges) -> Option<Self> {
         self.terms.iter().find_map(|(a, c)| {
             let Atom::Mod(x, n) = a else { return None };
@@ -169,9 +184,13 @@ impl Ix {
                 (&quotient, c.checked_mul(*n)?.checked_neg()?),
             ];
             let e = Self::raw_sum(parts, 0);
+            let left = |(a, _): &(Atom, i64)| {
+                matches!(a, Atom::Div(..)) && e.terms.iter().any(|(b, _)| a == b)
+            };
             let (new, old) = (e.range(r), self.range(r));
             let tight = old.min <= new.min && new.max <= old.max;
-            (tight && e.size() < self.size()).then_some(e)
+            let gone = !quotient.terms.iter().any(left);
+            (tight && gone && e.size() < self.size()).then_some(e)
         })
     }
 
@@ -194,13 +213,24 @@ impl Ix {
         (q, rest)
     }
 
-    /// Mit g = ggT(n, Koeffizienten) > 1: self = g*e + c, 0 <= c < g. Liefert (e, g).
-    fn common_factor(&self, n: i64) -> Option<(Self, i64)> {
-        let g = self.terms.iter().fold(n, |g, (_, c)| gcd(g, *c));
-        (g > 1).then(|| {
-            let terms = self.terms.iter().map(|(a, c)| (a.clone(), c / g)).collect();
-            let offset = self.offset.div_euclid(g);
-            (Self { terms, offset }, g)
+    /// self = g*e + low mit 0 <= low < g fuer das groesste g > 1, das n teilt. Liefert (e, low, g).
+    fn grouped(&self, n: i64, r: &impl Ranges) -> Option<(Self, Self, i64)> {
+        let mut factors: Vec<i64> = self.terms.iter().map(|(_, c)| gcd(n, *c)).collect();
+        factors.sort_unstable_by(|a, b| b.cmp(a));
+        let mut g = 0;
+        factors.into_iter().find_map(|f| {
+            g = gcd(g, f);
+            let (high, low): (Vec<_>, Vec<_>) =
+                self.terms.iter().cloned().partition(|(_, c)| c % g == 0);
+            let low = Self {
+                terms: low,
+                offset: self.offset.rem_euclid(g),
+            };
+            let e = Self {
+                terms: high.into_iter().map(|(a, c)| (a, c / g)).collect(),
+                offset: self.offset.div_euclid(g),
+            };
+            (g > 1 && low.range(r).within(g)).then_some((e, low, g))
         })
     }
 
@@ -218,8 +248,8 @@ impl Ix {
         if let (true, Ok(c)) = (lo == hi, i64::try_from(lo)) {
             return Self::constant(c);
         }
-        // floor((g*e + c) / (g*m)) = floor(e / m)
-        if let Some((e, g)) = self.common_factor(n) {
+        // floor((g*e + low) / (g*m)) = floor(e / m)
+        if let Some((e, _, g)) = self.grouped(n, r) {
             return e.div(n / g, r);
         }
         if let ([(a, 1)], 0) = (self.terms.as_slice(), self.offset) {
@@ -246,9 +276,9 @@ impl Ix {
         if let (true, Ok(k)) = (lo == hi, i64::try_from(lo)) {
             return Self::raw_sum([(&rest, 1)], -k * n);
         }
-        // (g*e + c) mod (g*m) = g*(e mod m) + c
-        if let Some((e, g)) = rest.common_factor(n) {
-            return Self::raw_sum([(&e.rem(n / g, r), g)], rest.offset.rem_euclid(g));
+        // (g*e + low) mod (g*m) = g*(e mod m) + low
+        if let Some((e, low, g)) = rest.grouped(n, r) {
+            return Self::raw_sum([(&e.rem(n / g, r), g), (&low, 1)], 0);
         }
         // c*(x mod m) = c*x (mod n), falls n | c*m
         if let Some(e) = rest.without_inner_mod(n)
@@ -496,6 +526,17 @@ mod tests {
         assert_eq!(e.range(&r), Interval { min: 0, max: 3 });
     }
 
+    /// Regression: 27*(f div 4) + 2*(f mod 4) wurde zu 2*f + 19*(f div 4); danach liess sich die
+    /// Division durch 27 nicht mehr aufloesen, und die Faltung lief ohne Kacheln.
+    #[test]
+    fn digits_stay_apart_unless_the_quotient_vanishes() {
+        let r = Vars(vec![8]);
+        let (n, h) = (v(0).div(4, &r), v(0).rem(4, &r));
+        let e = Ix::sum([(&n, 27), (&h, 2)], 0, &r);
+        assert_eq!(e.div(27, &r), n);
+        assert_eq!(e.rem(27, &r), Ix::sum([(&h, 2)], 0, &r));
+    }
+
     #[test]
     fn reshape_of_loop_indices_needs_no_division() {
         let r = Vars(vec![3, 4, 5]);
@@ -503,6 +544,12 @@ mod tests {
         assert_eq!(flat.rem(5, &r), v(2));
         assert_eq!(flat.div(5, &r).rem(4, &r), v(1));
         assert_eq!(flat.div(20, &r), v(0));
+        // Die beiden aeusseren Achsen stecken in einer Variablen.
+        let r = Vars(vec![12, 5]);
+        let flat = Ix::sum([(&v(0), 5), (&v(1), 1)], 0, &r);
+        assert_eq!(flat.div(20, &r), v(0).div(4, &r));
+        let rest = Ix::sum([(&v(0).rem(4, &r), 5), (&v(1), 1)], 0, &r);
+        assert_eq!(flat.rem(20, &r), rest);
         // Verschachtelte Teiler und Reste.
         let r = Vars(vec![1000]);
         assert_eq!(v(0).div(4, &r).div(3, &r), v(0).div(12, &r));

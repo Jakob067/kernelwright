@@ -188,7 +188,11 @@ const BROKEN: &[(&str, &str, &str)] = &[
         "seq carries a0, a1, a0",
         "doppelt genannt",
     ),
-    ("thread.0 {", "thread.0 carries a0 {", "gibt es noch nicht"),
+    (
+        "thread.0 {",
+        "thread.0 carries a0 {",
+        "nur ueber sequenzielle",
+    ),
     // Parallele Schleifen
     ("group.0", "seq", "innerhalb einer sequenziellen"),
     ("group.0", "thread.0", "Achse doppelt"),
@@ -237,7 +241,7 @@ fn a_loop_between_carrying_loops_must_carry() {
 #[test]
 fn parser_reports_line_and_cause() {
     for (from, to, line, want) in [
-        ("load m1[i2]", "load m1[i2", 10, "load m[ix] erwartet"),
+        ("load m1[i2]", "load m1[i2", 10, "'mN[ix]' erwartet"),
         ("load m1[i2]", "load m1[i2 +]", 10, "Zahl erwartet"),
         ("thread.0", "warp.0", 8, "Schleifenart 'warp.0' unbekannt"),
         ("%8 = cast %7", "%9 = cast %7", 26, "%8 fehlt"),
@@ -253,5 +257,137 @@ fn parser_reports_line_and_cause() {
         let e = parse_kernel(&GOOD.replacen(from, to, 1)).unwrap_err();
         assert!(e.message.contains(want), "{to}: {e}");
         assert!(e.line == line || want.contains("fehlt"), "{to}: {e}");
+    }
+}
+
+/// Eine Kachel mit Rand und Stapel aus zwei Achsen, danach eine Reduktion ueber Spuren.
+const TILES: &str = "\
+kernel {
+  m0 = buffer f16[2100]
+  m1 = buffer f16[231]
+  m2 = buffer mut f32[13860]
+  a0 = reduce.sum f32
+  for i0 in 0..21 group.0 {
+    for i1 in 0..2 group.1 {
+      for i2 in 0..2 simd {
+        tile a0 = m0[i0*100 + i4*5 + i7] x m1[i6 + i7*33] {
+          rows i3 in 0..16 to i4 in 0..20 from i1*16
+          cols i5 in 0..32 to i6 in 0..33 from i2*32
+          inner i7 in 0..5
+          %0 = read a0 : f32
+          m2[i4*33 + i6 + div(i0, 3)*660 + mod(i0, 3)*4620] <- %0
+        }
+      }
+    }
+  }
+}
+";
+
+#[test]
+fn tiles_and_lanes_round_trip() {
+    let k = parse_kernel(TILES).unwrap();
+    assert_eq!(k.to_string(), TILES);
+    verify_kernel(&k).unwrap();
+    assert_eq!(
+        (k.grid().groups, k.grid().threads),
+        ([21, 2, 1], [64, 1, 1])
+    );
+    assert!(k.uses_simd());
+    let k = parse_kernel(LANES).unwrap();
+    assert_eq!(k.to_string(), LANES);
+    verify_kernel(&k).unwrap();
+}
+
+const LANES: &str = "\
+kernel {
+  m0 = buffer f32[600]
+  m1 = buffer mut f32[600]
+  a0 = reduce.sum f32
+  for i0 in 0..6 simd {
+    for i1 in 0..32 lane carries a0 {
+      for i2 in 0..4 seq carries a0 {
+        let i3 in 0..100 = i1 + i2*32 {
+          %0 = load m0[i0*100 + i3] : f32
+          a0 <- %0
+        }
+      }
+    }
+    %1 = read a0 : f32
+    for i4 in 0..4 seq {
+      for i5 in 0..25 lane {
+        m1[i0*100 + i4*25 + i5] <- %1
+      }
+    }
+  }
+}
+";
+
+const BROKEN_TILES: &[(&str, &str, &str, &str)] = &[
+    (TILES, "simd", "thread.0", "nicht in einer SIMD-Gruppe"),
+    (
+        TILES,
+        "reduce.sum f32",
+        "reduce.max f32",
+        "summiert nur in f32",
+    ),
+    (TILES, "i7*33", "i7*33 + mod(i4, 2)", "nicht linear"),
+    (
+        TILES,
+        "x m1[i6 + i7*33]",
+        "x m1[i4 + i7*33]",
+        "nicht linear",
+    ),
+    (
+        TILES,
+        "m1[i6 + i7*33]",
+        "m1[i6*2 + i7*33]",
+        "ein Schritt muss 1 sein",
+    ),
+    (TILES, "from i1*16", "from i1*20", "Anfang liegt ausserhalb"),
+    (
+        TILES,
+        "m1 = buffer f16",
+        "m1 = buffer f32",
+        "denselben Gleitkommatyp",
+    ),
+    (
+        TILES,
+        "for i0 in 0..21 group.0",
+        "for i0 in 0..21 lane",
+        "Lane ausserhalb",
+    ),
+    // Eine Stelle fehlt, eine ist zu kurz.
+    (
+        TILES,
+        "div(i0, 3)*660 + mod(i0, 3)*4620",
+        "mod(i0, 3)*4620",
+        "disjunkt",
+    ),
+    (TILES, "mod(i0, 3)*4620", "mod(i0, 2)*4620", "disjunkt"),
+    (TILES, "div(i0, 3)*660", "div(i0, 3)*659", "disjunkt"),
+    (
+        LANES,
+        "0..32 lane",
+        "0..33 lane",
+        "mehr Iterationen als Spuren",
+    ),
+    (
+        LANES,
+        "i4 in 0..4 seq",
+        "i4 in 0..4 lane",
+        "Lane innerhalb von Lane",
+    ),
+    (LANES, "0..6 simd", "0..6 thread.0", "Lane ausserhalb"),
+    (LANES, "i4*25 + i5", "i4*24 + i5", "disjunkt"),
+];
+
+#[test]
+fn verifier_rejects_broken_tiles_and_lanes() {
+    for (good, from, to, want) in BROKEN_TILES {
+        assert!(good.contains(from), "{from}");
+        match check(&good.replacen(from, to, 1)) {
+            Ok(()) => panic!("angenommen: {to}"),
+            Err(e) => assert!(e.to_string().contains(want), "{to}: '{e}' statt '{want}'"),
+        }
     }
 }

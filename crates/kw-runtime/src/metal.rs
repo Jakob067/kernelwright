@@ -1,6 +1,6 @@
 use crate::{Backend, Call, RuntimeError};
-use kw_codegen::{PRELUDE, msl};
-use kw_ir::loops::{Grid, Kernel};
+use kw_codegen::{msl, prelude};
+use kw_ir::loops::{Grid, Kernel, LANES};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSError, NSString};
@@ -135,7 +135,7 @@ impl Metal {
 
     fn build(&self, kernels: &[&Kernel]) -> Result<Vec<Arc<Pipeline>>, RuntimeError> {
         let name = |i: usize| format!("kernel_{i}");
-        let mut source = PRELUDE.to_owned();
+        let mut source = prelude(kernels);
         for (i, k) in kernels.iter().enumerate() {
             source.push('\n');
             source += &msl(k, &name(i))?;
@@ -158,8 +158,13 @@ impl Metal {
                 .ok_or_else(|| failed(format!("{} fehlt in der Bibliothek", name(i))))?;
             self.device
                 .newComputePipelineStateWithFunction_error(&function)
-                .map(|p| Arc::new(Pipeline(p)))
                 .map_err(|e| failed(text(&e)))
+                .and_then(|p| match p.threadExecutionWidth() {
+                    lanes if kernels[i].uses_simd() && lanes as i64 != LANES => {
+                        Err(RuntimeError::SimdWidth { lanes })
+                    }
+                    _ => Ok(Arc::new(Pipeline(p))),
+                })
         };
         (0..kernels.len()).map(pipeline).collect()
     }

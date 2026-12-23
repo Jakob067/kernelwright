@@ -30,8 +30,8 @@ validated() {
   "$@"
 }
 part runtime cargo test --quiet -p kw-runtime --test gpu -- --ignored
-part graphen graphs "$seeds" 3
-part mutanten $kw mutants --against metal --seeds "0..$seeds" --jobs 3
+part graphen graphs "$seeds" 5
+part mutanten $kw mutants --against metal --seeds "0..$seeds" --jobs 4
 part torch.compile $torch Gpu
 part speicherleck .venv/bin/python tests/test_leak.py
 part validierung-graphen validated graphs 400 2

@@ -1,81 +1,17 @@
-//! Naiver Kernel fuer einen Knoten: eine sequenzielle Schleife je Ausgabeachse, Views werden zu
-//! Indexarithmetik.
+//! Baut einen Kernel: Views werden zu Indexarithmetik, jeder Wert steht im aeussersten Rumpf, in dem
+//! seine Indizes bekannt sind.
 
 use crate::program::LowerError;
-use kw_ir::loops::{Acc, AccId, Exec, Ix, Kernel, Mem, MemId, Stmt, Val, ValId, VarId};
-use kw_ir::{BinaryOp, DType, Graph, NodeId, Op, ReduceOp, Scalar, ViewOp};
-use std::collections::{HashMap, HashSet};
+use crate::region::{Lowered, Region, Root, flat, shift, unravel};
+use crate::schedule::Schedule;
+use kw_ir::loops::{
+    Acc, AccId, Atom, Exec, Ix, Kernel, LANES, Mem, MemId, Ranges, Stmt, Tile, TileAxis, Val,
+    ValId, VarId,
+};
+use kw_ir::{BinaryOp, DType, NodeId, Op, ReduceOp, Scalar, ViewOp};
+use std::collections::{BTreeSet, HashMap};
 
 type Res<T> = Result<T, LowerError>;
-
-/// Kernel und die Quellknoten seiner lesbaren Parameter; der letzte Parameter ist die Ausgabe.
-pub struct Lowered {
-    pub kernel: Kernel,
-    pub sources: Vec<NodeId>,
-}
-
-pub struct Region<'a> {
-    pub graph: &'a Graph,
-    pub inline: &'a HashSet<NodeId>,
-}
-
-impl Region<'_> {
-    /// Liegt der Knoten in einem Puffer, wenn ihn ein anderer Kernel liest?
-    pub fn is_buffer(&self, n: NodeId) -> bool {
-        match self.graph.node(n).op {
-            Op::Input(_) => true,
-            Op::Const(_) | Op::View(..) => false,
-            _ => !self.inline.contains(&n),
-        }
-    }
-
-    /// Schreibt `root` in einen eigenen Puffer. `copy`: der Wert steht schon in einem Puffer oder
-    /// braucht keinen (View, Konstante); sonst wird `root` hier berechnet.
-    /// Vorbedingung: `root` hat mindestens ein Element.
-    pub fn kernel(&self, root: NodeId, copy: bool) -> Res<Lowered> {
-        let mut b = Builder {
-            r: self,
-            k: Kernel::default(),
-            sources: Vec::new(),
-            frames: Vec::new(),
-        };
-        let ty = self.graph.ty(root);
-        let mut loops = Vec::new();
-        let mut at = Vec::new();
-        for &d in ty.shape.dims() {
-            at.push(if d == 1 {
-                Ix::constant(0)
-            } else {
-                loops.push(b.var(int(d)?));
-                Ix::var(loops[loops.len() - 1])
-            });
-        }
-        let mut body = b.scoped(|b| {
-            let val = if copy {
-                b.emit(root, &at)?
-            } else {
-                b.compute(root, &at)?
-            };
-            let to = b.flat(&at, ty.shape.dims())?;
-            let mem = b.mem(ty.dtype, ty.shape.numel(), true)?;
-            b.push(Stmt::Store { mem, at: to, val });
-            Ok(())
-        })?;
-        for var in loops.into_iter().rev() {
-            body = vec![Stmt::Loop {
-                var,
-                exec: Exec::Seq,
-                carries: Vec::new(),
-                body,
-            }];
-        }
-        b.k.body = body;
-        Ok(Lowered {
-            kernel: b.k,
-            sources: b.sources,
-        })
-    }
-}
 
 /// Laengere Reduktionen werden in Bloecke geteilt. Jede Zwischensumme rundet; bei Bloecken nahe
 /// Wurzel(n) sind es je Element hoechstens 3*Wurzel(n) Rundungen statt n - 1, D8 erlaubt
@@ -92,45 +28,487 @@ fn int(x: u64) -> Res<i64> {
     i64::try_from(x).map_err(|_| LowerError::TooLarge(x))
 }
 
-fn strides(dims: &[u64]) -> Vec<i64> {
-    let mut s = vec![1; dims.len()];
-    for i in (1..dims.len()).rev() {
-        s[i - 1] = s[i] * dims[i] as i64;
-    }
-    s
-}
-
 /// Offener Rumpf mit den dort schon berechneten Werten.
 #[derive(Default)]
 struct Frame {
     body: Vec<Stmt>,
     values: HashMap<Val, ValId>,
+    nodes: HashMap<(NodeId, Vec<Ix>), ValId>,
+    /// Laeuft je Spur verschieden.
+    lane: bool,
 }
 
-struct Builder<'a> {
+/// Reduzierte Achse eines Knotens.
+#[derive(Clone, Copy)]
+struct Over {
+    axis: usize,
+    n: i64,
+    /// Diese Spur nimmt nur jedes `LANES`-te Element.
+    lane: Option<VarId>,
+}
+
+/// Sequenzieller Kernel und was er ueber die Schleifen verraet.
+pub struct Naive {
+    pub lowered: Lowered,
+    /// Variable je Achse der Domaene, `None` bei Laenge 1.
+    axes: Vec<Option<VarId>>,
+    /// Je Reduktion die Variablen, von denen ihr Ergebnis abhaengt.
+    reductions: Vec<BTreeSet<VarId>>,
+}
+
+pub struct Builder<'a> {
     r: &'a Region<'a>,
     k: Kernel,
     sources: Vec<NodeId>,
     frames: Vec<Frame>,
+    /// Rumpf, in dem eine Variable bzw. ein Wert gebunden ist.
+    var_level: Vec<usize>,
+    val_level: Vec<usize>,
+    lanes: bool,
+    /// Matrixprodukt der umgebenden Kachel: Knoten, Index, Wert.
+    product: Option<(NodeId, Vec<Ix>, ValId)>,
+    reductions: Vec<BTreeSet<VarId>>,
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
+    pub fn new(r: &'a Region<'a>) -> Self {
+        Self {
+            r,
+            k: Kernel::default(),
+            sources: Vec::new(),
+            frames: Vec::new(),
+            var_level: Vec::new(),
+            val_level: Vec::new(),
+            lanes: false,
+            product: None,
+            reductions: Vec::new(),
+        }
+    }
+
+    // --- Bauplaene
+
+    /// Eine sequenzielle Schleife je Achse, in Speicherreihenfolge der Ausgabe.
+    pub fn sequential(mut self, root: Root) -> Res<Naive> {
+        let node = self.r.domain(root);
+        let dims = self.r.graph.dims(node).to_vec();
+        let mut at = vec![Ix::constant(0); dims.len()];
+        let mut axes = vec![None; dims.len()];
+        let mut order = self.r.order(node);
+        order.retain(|&a| dims[a] != 1);
+        self.k.body = self.scoped(false, |b| {
+            b.nest(&order, &dims, &mut at, &mut axes, &mut |b, at| {
+                b.store(root, at)
+            })
+        })?;
+        Ok(Naive {
+            axes,
+            reductions: std::mem::take(&mut self.reductions),
+            lowered: self.finish(),
+        })
+    }
+
+    /// Verteilt die Achsen, von denen alle Reduktionen abhaengen, auf Gruppen und Threads bzw.
+    /// SIMD-Gruppen. Die uebrigen bleiben innere Schleifen, damit jede Reduktion nur einmal laeuft.
+    pub fn parallel(mut self, root: Root, naive: &Naive, s: &Schedule) -> Res<Lowered> {
+        let node = self.r.domain(root);
+        let dims = self.r.graph.dims(node).to_vec();
+        let mut order = self.r.order(node);
+        order.retain(|&a| dims[a] != 1);
+        let (outer, inner): (Vec<usize>, Vec<usize>) = order.iter().partition(|&&a| {
+            let needed = |r: &BTreeSet<VarId>| naive.axes[a].is_some_and(|v| r.contains(&v));
+            naive.reductions.iter().all(needed)
+        });
+        let outer_vars = outer.iter().filter_map(|&a| naive.axes[a]).collect();
+        self.lanes = !naive.reductions.is_empty()
+            && s.lanes
+                .unwrap_or_else(|| reduces_along_memory(&naive.lowered.kernel, &outer_vars));
+        let total: i64 = outer.iter().map(|&a| dims[a] as i64).product();
+        if total == 1 && !self.lanes {
+            return Ok(naive.lowered.clone());
+        }
+
+        let (exec, units) = if self.lanes {
+            (Exec::Simd, (s.threads / LANES).max(1))
+        } else {
+            (Exec::Thread(0), s.threads)
+        };
+        let units = units.min(total);
+        let groups = (total + units - 1) / units;
+        let split = (groups > 1).then(|| (self.var(groups, 0), self.var(units, 0)));
+        let linear = self.var(total, 0);
+        let outer_dims: Vec<u64> = outer.iter().map(|&a| dims[a]).collect();
+        let mut at = vec![Ix::constant(0); dims.len()];
+        for (&a, i) in outer
+            .iter()
+            .zip(unravel(&Ix::var(linear), &outer_dims, &self.k))
+        {
+            at[a] = i;
+        }
+        let mut body = self.scoped(false, |b| {
+            let mut axes = vec![None; dims.len()];
+            let Some((&last, rest)) = inner.split_last().filter(|_| b.lanes) else {
+                let mut store = |b: &mut Self, at: &[Ix]| b.store(root, at);
+                return b.nest(&inner, &dims, &mut at, &mut axes, &mut store);
+            };
+            b.nest(rest, &dims, &mut at, &mut axes, &mut |b, at| {
+                b.across_lanes(dims[last] as i64, |b, i| {
+                    let mut at = at.to_vec();
+                    at[last] = i;
+                    b.store(root, &at)
+                })
+            })
+        })?;
+        let wrap = |var, exec, body| {
+            vec![Stmt::Loop {
+                var,
+                exec,
+                carries: Vec::new(),
+                body,
+            }]
+        };
+        self.k.body = match split {
+            None => wrap(linear, exec, body),
+            Some((group, unit)) => {
+                let parts = [(&Ix::var(group), units), (&Ix::var(unit), 1)];
+                let ix = Ix::sum(parts, 0, &self.k);
+                let var = linear;
+                body = vec![Stmt::Let { var, ix, body }];
+                wrap(group, Exec::Group(0), wrap(unit, exec, body))
+            }
+        };
+        Ok(self.finish())
+    }
+
+    /// Rechnet das Matrixprodukt `c` in Kacheln, eine je SIMD-Gruppe, und den Rest des Kernels auf
+    /// deren Elementen. `None`, wenn die Speicherlage oder der Weg zur Ausgabe es nicht zulaesst.
+    pub fn tiled(mut self, root: Root, c: NodeId, s: &Schedule) -> Res<Option<Lowered>> {
+        let axes = self.r.contractions[&c];
+        let Op::Reduce {
+            axes: reduced, x, ..
+        } = &self.r.graph.node(c).op
+        else {
+            return Ok(None);
+        };
+        let Op::Binary(BinaryOp::Mul, xa, xb) = self.r.graph.node(*x).op else {
+            return Ok(None);
+        };
+        let full = self.r.graph.dims(*x).to_vec();
+        if full.contains(&0) {
+            return Ok(None);
+        }
+        let is_reduced = |a: usize| reduced.contains(&(a as u8));
+        let batch: Vec<usize> = (0..full.len())
+            .filter(|&a| !is_reduced(a) && a != axes.rows && a != axes.cols)
+            .collect();
+        let batch_dims: Vec<u64> = batch.iter().map(|&a| full[a]).collect();
+
+        // Umgebung: Gruppen ueber Spalten, Zeilen und Stapel.
+        let group = self.var(batch_dims.iter().product::<u64>() as i64, 0);
+        let (rows, row_tiles) = self.tile_axis(full[axes.rows] as i64, s.tile[0]);
+        let (cols, col_tiles) = self.tile_axis(full[axes.cols] as i64, s.tile[1]);
+        let simd = self.var(1, 0);
+        let mut at = vec![Ix::constant(0); full.len()];
+        for (&a, i) in batch
+            .iter()
+            .zip(unravel(&Ix::var(group), &batch_dims, &self.k))
+        {
+            at[a] = i;
+        }
+        at[axes.rows] = Ix::var(rows.var);
+        at[axes.cols] = Ix::var(cols.var);
+
+        // Waehlt die innere Achse mit vorlaeufigen Variablen und benennt danach um.
+        let known = self.k.vars.len();
+        let mut sums = Vec::new();
+        for a in (0..full.len()).filter(|&a| is_reduced(a) && full[a] != 1) {
+            let v = self.var(full[a] as i64, 0);
+            at[a] = Ix::var(v);
+            sums.push(v);
+        }
+        let (Some(a), Some(b)) = (self.operand(xa, &at), self.operand(xb, &at)) else {
+            return Ok(None);
+        };
+        let Some(plan) = self.inner_axis(&a.1, rows.var, &b.1, cols.var, &sums) else {
+            return Ok(None);
+        };
+        let extents: Vec<i64> = sums.iter().map(|v| self.k.vars[v.index()]).collect();
+        self.k.vars.truncate(known);
+        self.var_level.truncate(known);
+        let inner = self.var(plan.extent, 0);
+        let over: Vec<(VarId, VarId)> = sums
+            .iter()
+            .zip(extents)
+            .filter(|(v, _)| !plan.merged.contains(v))
+            .map(|(&v, n)| (v, self.var(n, 0)))
+            .collect();
+        let finish = |(node, ix): (NodeId, Ix), own: VarId, step: i64, own_step: i64| {
+            let ix = ix.map(
+                &|v| {
+                    let new = over.iter().find(|(old, _)| *old == v);
+                    Ix::var(new.map_or(v, |(_, new)| *new))
+                },
+                &|v| v,
+                &self.k,
+            );
+            // Achsen der Laenge 1 kommen im Index nicht vor, brauchen aber einen Schritt.
+            let missing = |v, step| {
+                if ix.linear_in(v) == Some((0, ix.clone())) {
+                    step
+                } else {
+                    0
+                }
+            };
+            let (i, o) = (missing(inner, step), missing(own, own_step));
+            let ix = Ix::sum(
+                [(&ix, 1), (&Ix::var(inner), i), (&Ix::var(own), o)],
+                0,
+                &self.k,
+            );
+            (node, ix)
+        };
+        let a = finish((a.0, plan.a), rows.var, plan.steps.0, 1);
+        let b = finish((b.0, plan.b), cols.var, plan.steps.1, 1);
+        let a = (self.source(a.0)?, a.1);
+        let b = (self.source(b.0)?, b.1);
+
+        // Rumpf je Element.
+        let kept = |a: &usize| !is_reduced(*a);
+        let unit = |a: usize| {
+            if full[a] == 1 {
+                Ix::constant(0)
+            } else {
+                at[a].clone()
+            }
+        };
+        let result: Vec<Ix> = (0..full.len()).filter(kept).map(unit).collect();
+        let acc = AccId(0);
+        self.k.accs.push(Acc {
+            op: ReduceOp::Sum,
+            dtype: DType::F32,
+        });
+        let Some(to) = self.r.forward(root, c, &result, &self.k) else {
+            return Ok(None);
+        };
+        let mut element = Vec::new();
+        let before = self.scoped(false, |t| {
+            element = t.scoped(true, |t| {
+                let val = t.def(Val::Acc(acc))?;
+                t.product = Some((c, result, val));
+                t.store(root, &to)
+            })?;
+            Ok(())
+        });
+        let mut body = match before {
+            Err(LowerError::Unfusable) => return Ok(None),
+            other => other?,
+        };
+        body.push(Stmt::Tile(Box::new(Tile {
+            rows,
+            cols,
+            over: over.into_iter().map(|(_, new)| new).collect(),
+            inner,
+            acc,
+            a,
+            b,
+            body: element,
+        })));
+        let loops = [
+            (simd, Exec::Simd),
+            (col_tiles, Exec::Group(0)),
+            (row_tiles, Exec::Group(1)),
+            (group, Exec::Group(2)),
+        ];
+        for (var, exec) in loops {
+            body = vec![Stmt::Loop {
+                var,
+                exec,
+                carries: Vec::new(),
+                body,
+            }];
+        }
+        self.k.body = body;
+        Ok(Some(self.finish()))
+    }
+
+    /// Kachelachse ueber 0..n und die Variable, die ihre Kacheln zaehlt.
+    fn tile_axis(&mut self, n: i64, size: i64) -> (TileAxis, VarId) {
+        let tiles = self.var((n + size - 1) / size, 0);
+        let axis = TileAxis {
+            step: self.var(size, 1),
+            var: self.var(n, 1),
+            at: Ix::sum([(&Ix::var(tiles), size)], 0, &self.k),
+        };
+        (axis, tiles)
+    }
+
+    /// Puffer und Index hinter Views und der Umwandlung schmaler Typen nach f32.
+    fn operand(&self, mut n: NodeId, at: &[Ix]) -> Option<(NodeId, Ix)> {
+        let mut at = at.to_vec();
+        loop {
+            if self.r.is_buffer(n) {
+                let strides = self.r.strides(n);
+                return Some((n, Ix::sum(at.iter().zip(strides), 0, &self.k)));
+            }
+            match &self.r.graph.node(n).op {
+                Op::Cast(DType::F32, x) => n = *x,
+                Op::View(v, x) => {
+                    at = view_index(v, self.r.graph.dims(*x), &at, &self.k)?;
+                    n = *x;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Sucht unter den Summenachsen eine, entlang der beide Operanden zu `matmul2d` passen, und
+    /// fasst weitere damit zusammen, solange sie in beiden Puffern lueckenlos anschliessen.
+    fn inner_axis(&self, a: &Ix, i: VarId, b: &Ix, j: VarId, sums: &[VarId]) -> Option<Inner> {
+        let extent = |v: VarId| self.k.vars[v.index()];
+        let step = |e: &Ix, v: VarId| e.linear_in(v).map(|(c, _)| c);
+        // Ein Operand, der ueber seine eigene Achse wiederholt wird, hat dort keinen Schritt.
+        let moves = |e: &Ix, v| extent(v) == 1 || step(e, v).is_some_and(|c| c > 0);
+        if !moves(a, i) || !moves(b, j) {
+            return None;
+        }
+        let unit = |e: &Ix, v| extent(v) == 1 || step(e, v) == Some(1);
+        let (row_unit, col_unit) = (unit(a, i), unit(b, j));
+        let steps: Vec<(VarId, i64, i64)> = sums
+            .iter()
+            .map(|&v| Some((v, step(a, v)?, step(b, v)?)))
+            .collect::<Option<_>>()?;
+        if steps.is_empty() {
+            return Some(Inner {
+                extent: 1,
+                merged: Vec::new(),
+                steps: (1, 1),
+                a: a.clone(),
+                b: b.clone(),
+            });
+        }
+        let mut best: Option<Inner> = None;
+        for &(first, ca, cb) in &steps {
+            let fits = |c: i64, own: bool| c == 1 || (c > 1 && own);
+            if !fits(ca, row_unit) || !fits(cb, col_unit) {
+                continue;
+            }
+            let (mut merged, mut n) = (vec![first], extent(first));
+            while let Some((v, ..)) = steps
+                .iter()
+                .find(|(v, x, y)| !merged.contains(v) && *x == ca * n && *y == cb * n)
+            {
+                merged.push(*v);
+                n *= extent(*v);
+            }
+            if best.as_ref().is_none_or(|b| n > b.extent) {
+                let without = |e: &Ix| {
+                    let mut e = e.clone();
+                    for v in &merged {
+                        e = e.linear_in(*v).map_or(e, |(_, rest)| rest);
+                    }
+                    e
+                };
+                let (a, b) = (without(a), without(b));
+                best = Some(Inner {
+                    extent: n,
+                    merged,
+                    steps: (ca, cb),
+                    a,
+                    b,
+                });
+            }
+        }
+        best
+    }
+
+    fn finish(self) -> Lowered {
+        Lowered {
+            kernel: self.k,
+            sources: self.sources,
+        }
+    }
+
+    // --- Schleifen und Werte
+
+    /// Sequenzielle Schleifen ueber `axes`, aussen zuerst.
+    fn nest(
+        &mut self,
+        axes: &[usize],
+        dims: &[u64],
+        at: &mut Vec<Ix>,
+        vars: &mut Vec<Option<VarId>>,
+        body: &mut dyn FnMut(&mut Self, &[Ix]) -> Res<()>,
+    ) -> Res<()> {
+        let Some((&a, rest)) = axes.split_first() else {
+            return body(self, at);
+        };
+        let var = self.inner_var(int(dims[a])?);
+        at[a] = Ix::var(var);
+        vars[a] = Some(var);
+        let body = self.scoped(false, |b| b.nest(rest, dims, at, vars, body))?;
+        self.push(Stmt::Loop {
+            var,
+            exec: Exec::Seq,
+            carries: Vec::new(),
+            body,
+        });
+        Ok(())
+    }
+
+    /// Verteilt 0..n auf die Spuren: Spur l nimmt l, l + 32, ...
+    fn across_lanes(&mut self, n: i64, f: impl FnOnce(&mut Self, Ix) -> Res<()>) -> Res<()> {
+        let lane = self.inner_var(n.min(LANES));
+        let body = self.scoped(true, |b| {
+            if n <= LANES {
+                return f(b, Ix::var(lane));
+            }
+            let var = b.inner_var((n + LANES - 1) / LANES);
+            let axis = 0;
+            let lane = Some(lane);
+            let body = b.scoped(false, |b| {
+                b.element(Over { axis, n, lane }, &Ix::var(var), f)
+            })?;
+            b.push(Stmt::Loop {
+                var,
+                exec: Exec::Seq,
+                carries: Vec::new(),
+                body,
+            });
+            Ok(())
+        })?;
+        self.push(Stmt::Loop {
+            var: lane,
+            exec: Exec::Lane,
+            carries: Vec::new(),
+            body,
+        });
+        Ok(())
+    }
+
     fn push(&mut self, s: Stmt) {
         if let Some(f) = self.frames.last_mut() {
             f.body.push(s);
         }
     }
 
-    fn scoped(&mut self, f: impl FnOnce(&mut Self) -> Res<()>) -> Res<Vec<Stmt>> {
-        self.frames.push(Frame::default());
+    fn scoped(&mut self, lane: bool, f: impl FnOnce(&mut Self) -> Res<()>) -> Res<Vec<Stmt>> {
+        self.frames.push(Frame {
+            lane,
+            ..Frame::default()
+        });
         let r = f(self);
         let frame = self.frames.pop().unwrap_or_default();
         r.map(|()| frame.body)
     }
 
-    fn var(&mut self, extent: i64) -> VarId {
+    fn var(&mut self, extent: i64, level: usize) -> VarId {
         self.k.vars.push(extent);
+        self.var_level.push(level);
         VarId(self.k.vars.len() as u32 - 1)
+    }
+
+    /// Variable des naechsten Rumpfs, der geoeffnet wird.
+    fn inner_var(&mut self, extent: i64) -> VarId {
+        self.var(extent, self.frames.len())
     }
 
     fn mem(&mut self, dtype: DType, len: u64, writable: bool) -> Res<MemId> {
@@ -142,18 +520,40 @@ impl Builder<'_> {
         Ok(MemId(self.k.mems.len() as u32 - 1))
     }
 
-    /// Definiert einen Wert; gleiche Werte im selben oder einem aeusseren Rumpf werden geteilt.
+    /// Aeusserster Rumpf, in dem `e` berechnet werden kann.
+    fn level(&self, e: &Ix) -> usize {
+        let mut level = 0;
+        e.visit(&mut |a| {
+            level = level.max(match a {
+                Atom::Var(v) => self.var_level[v.index()],
+                Atom::Data(v) => self.val_level[v.index()],
+                _ => 0,
+            });
+        });
+        level
+    }
+
+    /// Definiert einen Wert so weit aussen wie moeglich; gleiche Werte werden geteilt.
     fn def(&mut self, v: Val) -> Res<ValId> {
-        if let Some(&id) = self.frames.iter().find_map(|f| f.values.get(&v)) {
+        let operands = v.operands();
+        let operands = operands.iter().map(|o| self.val_level[o.index()]);
+        let level = match &v {
+            Val::Acc(_) => self.frames.len() - 1,
+            v => operands
+                .max()
+                .max(v.index().map(|e| self.level(e)))
+                .unwrap_or(0),
+        };
+        if let Some(&id) = self.frames[level].values.get(&v) {
             return Ok(id);
         }
         let dtype = self.dtype(&v);
         let id = ValId(self.k.vals.len() as u32);
         self.k.vals.push((v.clone(), dtype));
-        self.push(Stmt::Def(id));
-        if let Some(f) = self.frames.last_mut() {
-            f.values.insert(v, id);
-        }
+        self.val_level.push(level);
+        let frame = &mut self.frames[level];
+        frame.body.push(Stmt::Def(id));
+        frame.values.insert(v, id);
         Ok(id)
     }
 
@@ -170,34 +570,68 @@ impl Builder<'_> {
         }
     }
 
-    fn flat(&self, at: &[Ix], dims: &[u64]) -> Res<Ix> {
-        Ok(Ix::sum(at.iter().zip(strides(dims)), 0, &self.k))
+    // --- Knoten
+
+    /// Berechnet das Element `at` der Domaene und schreibt es nach `root`.
+    fn store(&mut self, root: Root, at: &[Ix]) -> Res<()> {
+        let node = self.r.domain(root);
+        let val = if root.copy || node != root.node {
+            self.emit(node, at)?
+        } else {
+            self.compute(node, at)?
+        };
+        let ty = self.r.graph.ty(root.node);
+        let strides = self.r.stored_strides(root);
+        let shifted = match &self.r.graph.node(root.node).op {
+            Op::View(ViewOp::Pad { lo, .. }, _) if !root.copy => shift(at, lo, &self.k),
+            _ => at.to_vec(),
+        };
+        let to = Ix::sum(shifted.iter().zip(strides), 0, &self.k);
+        let mem = self.mem(ty.dtype, ty.shape.numel(), true)?;
+        self.push(Stmt::Store { mem, at: to, val });
+        Ok(())
+    }
+
+    /// Lesbarer Parameter fuer den Puffer von `n`.
+    fn source(&mut self, n: NodeId) -> Res<MemId> {
+        if let Some(i) = self.sources.iter().position(|&s| s == n) {
+            return Ok(MemId(i as u32));
+        }
+        self.sources.push(n);
+        let ty = self.r.graph.ty(n);
+        self.mem(ty.dtype, ty.shape.numel(), false)
     }
 
     fn load(&mut self, n: NodeId, at: &[Ix]) -> Res<ValId> {
-        let ty = self.r.graph.ty(n);
-        let at = self.flat(at, ty.shape.dims())?;
-        let mem = match self.sources.iter().position(|&s| s == n) {
-            Some(i) => MemId(i as u32),
-            None => {
-                self.sources.push(n);
-                self.mem(ty.dtype, ty.shape.numel(), false)?
-            }
-        };
+        let at = Ix::sum(at.iter().zip(self.r.strides(n)), 0, &self.k);
+        let mem = self.source(n)?;
         self.def(Val::Load { mem, at })
     }
 
     /// Element `at` des Knotens: geladen, wenn er in einem Puffer liegt, sonst hier berechnet.
     fn emit(&mut self, n: NodeId, at: &[Ix]) -> Res<ValId> {
-        if self.r.is_buffer(n) {
-            self.load(n, at)
-        } else {
-            self.compute(n, at)
+        let key = (n, at.to_vec());
+        if let Some(&v) = self.frames.iter().find_map(|f| f.nodes.get(&key)) {
+            return Ok(v);
         }
+        let v = if self.r.is_buffer(n) {
+            self.load(n, at)?
+        } else {
+            self.compute(n, at)?
+        };
+        self.frames[self.val_level[v.index()]].nodes.insert(key, v);
+        Ok(v)
     }
 
     fn compute(&mut self, n: NodeId, at: &[Ix]) -> Res<ValId> {
-        let v = match &self.r.graph.node(n).op {
+        if let Some((c, here, val)) = &self.product
+            && *c == n
+        {
+            // An anderer Stelle liegt das Element auf einer anderen Kachel.
+            return (here == at).then_some(*val).ok_or(LowerError::Unfusable);
+        }
+        let r = self.r;
+        let v = match &r.graph.node(n).op {
             Op::Input(_) => return Err(LowerError::ComputedInput(n)),
             Op::Const(s) => Val::Const(*s),
             Op::Unary(o, x) => Val::Unary(*o, self.emit(*x, at)?),
@@ -209,10 +643,15 @@ impl Builder<'_> {
                 self.emit(*f, at)?,
             ),
             Op::Cast(d, x) => Val::Cast(*d, self.emit(*x, at)?),
-            Op::View(v, x) => return self.view(v, *x, at),
+            Op::View(ViewOp::Pad { lo, value, .. }, x) => return self.padded(*x, at, lo, *value),
+            Op::View(v, x) => {
+                let from = r.graph.dims(*x);
+                let at = view_index(v, from, at, &self.k).ok_or(LowerError::Unfusable)?;
+                return self.emit(*x, &at);
+            }
             Op::Gather { data, axis, index } => {
-                let (a, dims) = (usize::from(*axis), self.r.graph.dims(*data));
-                let end = a + self.r.graph.dims(*index).len();
+                let (a, dims) = (usize::from(*axis), r.graph.dims(*data));
+                let end = a + r.graph.dims(*index).len();
                 if dims[a] == 0 {
                     return Err(LowerError::GatherFromEmpty(n));
                 }
@@ -228,74 +667,18 @@ impl Builder<'_> {
         self.def(v)
     }
 
-    fn view(&mut self, v: &ViewOp, x: NodeId, at: &[Ix]) -> Res<ValId> {
-        let from = self.r.graph.dims(x);
-        let shifted = |s: &Self, a: &Ix, c: u64, off: i64| -> Res<Ix> {
-            Ok(Ix::sum([(a, int(c)?)], off, &s.k))
-        };
-        let src: Vec<Ix> = match v {
-            ViewOp::Reshape(to) => {
-                let flat = self.flat(at, to.dims())?;
-                let outer = from.iter().position(|&d| d > 1);
-                let unravel = |(i, (&d, s)): (usize, (&u64, i64))| match d {
-                    1 => Ix::constant(0),
-                    // Die aeusserste Achse braucht kein Modulo, der Index liegt in der Shape.
-                    _ if Some(i) == outer => flat.div(s, &self.k),
-                    _ => flat.div(s, &self.k).rem(d as i64, &self.k),
-                };
-                from.iter()
-                    .zip(strides(from))
-                    .enumerate()
-                    .map(unravel)
-                    .collect()
-            }
-            ViewOp::Permute(p) => {
-                let mut src = vec![Ix::constant(0); from.len()];
-                for (&axis, a) in p.iter().zip(at) {
-                    src[usize::from(axis)] = a.clone();
-                }
-                src
-            }
-            ViewOp::Expand(_) => from
-                .iter()
-                .zip(at)
-                .map(|(&d, a)| if d == 1 { Ix::constant(0) } else { a.clone() })
-                .collect(),
-            ViewOp::Slice { start, step, .. } => at
-                .iter()
-                .zip(start.iter().zip(step))
-                .map(|(a, (&start, &step))| shifted(self, a, step, int(start)?))
-                .collect::<Res<_>>()?,
-            ViewOp::Window {
-                axis,
-                stride,
-                dilation,
-                ..
-            } => {
-                let a = usize::from(*axis);
-                let parts = [(&at[a], int(*stride)?), (&at[a + 1], int(*dilation)?)];
-                let i = Ix::sum(parts, 0, &self.k);
-                [&at[..a], &[i], &at[a + 2..]].concat()
-            }
-            ViewOp::Pad { lo, value, .. } => {
-                let shifts = at.iter().zip(lo);
-                let src: Vec<Ix> = shifts
-                    .map(|(a, &lo)| shifted(self, a, 1, -int(lo)?))
-                    .collect::<Res<_>>()?;
-                return self.padded(x, src, *value);
-            }
-        };
-        self.emit(x, &src)
-    }
-
-    /// `src` darf ausserhalb von `x` liegen, dort gilt der Fuellwert. Geladen wird immer, aber mit
-    /// begrenztem Index; das spart Verzweigungen und haelt jeden Zugriff beweisbar im Puffer.
-    fn padded(&mut self, x: NodeId, mut src: Vec<Ix>, value: Scalar) -> Res<ValId> {
-        let dims = self.r.graph.dims(x);
+    /// Ausserhalb von `x` gilt der Fuellwert. Geladen wird immer, aber mit begrenztem Index; das
+    /// spart Verzweigungen und haelt jeden Zugriff beweisbar im Puffer.
+    fn padded(&mut self, x: NodeId, at: &[Ix], lo: &[u64], value: Scalar) -> Res<ValId> {
+        let r = self.r;
+        let dims = r.graph.dims(x);
+        let mut src = Vec::with_capacity(at.len());
         let mut inside: Option<ValId> = None;
-        for (ix, &d) in src.iter_mut().zip(dims) {
+        for ((a, &lo), &d) in at.iter().zip(lo).zip(dims) {
+            let ix = Ix::sum([(a, 1)], -int(lo)?, &self.k);
             let (range, d) = (ix.range(&self.k), int(d)?);
             if range.within(d) {
+                src.push(ix);
                 continue;
             }
             if d == 0 || range.max < 0 || range.min >= d.into() {
@@ -309,13 +692,15 @@ impl Builder<'_> {
                 Some(c) => self.def(Val::Binary(BinaryOp::And, c, here))?,
                 None => here,
             });
-            *ix = ix.limit(d, &self.k);
+            src.push(ix.limit(d, &self.k));
         }
         let v = self.emit(x, &src)?;
         let Some(c) = inside else { return Ok(v) };
         let fill = self.def(Val::Const(value))?;
         self.def(Val::Select(c, v, fill))
     }
+
+    // --- Reduktionen
 
     fn reduce(&mut self, op: ReduceOp, axes: &[u8], x: NodeId, at: &[Ix]) -> Res<ValId> {
         let ty = self.r.graph.ty(x);
@@ -333,24 +718,68 @@ impl Builder<'_> {
         for (axis, &d) in ty.shape.dims().iter().enumerate() {
             let reduced = axes.iter().any(|&a| usize::from(a) == axis);
             if reduced && d != 1 {
-                over.push((axis, int(d)?));
+                let (n, lane) = (int(d)?, None);
+                over.push(Over { axis, n, lane });
             }
             let kept = if reduced { None } else { kept.next() };
             full.push(kept.cloned().unwrap_or_default());
         }
-        let v = if over.iter().any(|&(_, n)| n == 0) {
+        let v = if over.iter().any(|o| o.n == 0) {
             self.def(Val::Const(neutral(acc)?))?
-        } else {
-            let v = self.fold(acc, &over, x, &full)?;
-            if over.is_empty() && op == ReduceOp::Sum && dtype.is_float() {
+        } else if over.is_empty() {
+            let v = self.emit(x, &full)?;
+            let v = self.cast(wide, v)?;
+            if op == ReduceOp::Sum && dtype.is_float() {
                 // 0 + x ist nicht x: aus -0.0 wird +0.0.
                 let zero = self.def(Val::Const(neutral(acc)?))?;
                 self.def(Val::Binary(BinaryOp::Add, v, zero))?
             } else {
                 v
             }
+        } else {
+            self.hoisted(acc, over, x, &full)?
         };
         self.cast(dtype, v)
+    }
+
+    /// Baut die Schleifen im aeussersten Rumpf, der alle Indizes kennt.
+    fn hoisted(&mut self, acc: Acc, mut over: Vec<Over>, x: NodeId, at: &[Ix]) -> Res<ValId> {
+        let level = at.iter().map(|e| self.level(e)).max().unwrap_or(0);
+        self.record(at, level);
+        let deeper = self.frames.split_off(level + 1);
+        // Reihenfolge im Speicher, wenn `x` selbst ein Puffer ist.
+        if self.r.is_buffer(x) {
+            let order = self.r.order(x);
+            over.sort_by_key(|o| order.iter().position(|&a| a == o.axis));
+        }
+        let v = if self.lanes && !self.frames.iter().any(|f| f.lane) {
+            self.fold_lanes(acc, &over, x, at)
+        } else {
+            self.fold(acc, &over, x, at)
+        }?;
+        self.frames.extend(deeper);
+        Ok(v)
+    }
+
+    /// Merkt sich, von welchen Schleifen das Ergebnis abhaengt.
+    fn record(&mut self, at: &[Ix], level: usize) {
+        let mut vars = BTreeSet::new();
+        let mut data = false;
+        for e in at {
+            e.visit(&mut |a| match a {
+                Atom::Var(v) => {
+                    vars.insert(*v);
+                }
+                Atom::Data(_) => data = true,
+                _ => {}
+            });
+        }
+        if data {
+            // Ein geladener Index haengt hoechstens von allem ab, was dort sichtbar ist.
+            let visible = (0..self.k.vars.len()).filter(|&v| self.var_level[v] <= level);
+            vars.extend(visible.map(|v| VarId(v as u32)));
+        }
+        self.reductions.push(vars);
     }
 
     fn cast(&mut self, d: DType, v: ValId) -> Res<ValId> {
@@ -360,40 +789,79 @@ impl Builder<'_> {
         self.def(Val::Cast(d, v))
     }
 
+    /// Jede Spur reduziert ihren Teil der letzten Achse, danach werden die Spuren vereinigt.
+    fn fold_lanes(&mut self, acc: Acc, over: &[Over], x: NodeId, at: &[Ix]) -> Res<ValId> {
+        let Some((last, rest)) = over.split_last() else {
+            return self.fold(acc, over, x, at);
+        };
+        self.accumulate(acc, last.n.min(LANES), Exec::Lane, |b, to, lane| {
+            let val = if last.n <= LANES {
+                let mut at = at.to_vec();
+                at[last.axis] = Ix::var(lane);
+                b.fold(acc, rest, x, &at)?
+            } else {
+                let mine = Over {
+                    lane: Some(lane),
+                    ..*last
+                };
+                b.fold(acc, &[rest, &[mine]].concat(), x, at)?
+            };
+            b.push(Stmt::Accumulate { acc: to, val });
+            Ok(())
+        })
+    }
+
     /// Reduziert `x` ueber die Achsen `over`, je Schleife mit eigenem Akkumulator.
-    fn fold(&mut self, acc: Acc, over: &[(usize, i64)], x: NodeId, at: &[Ix]) -> Res<ValId> {
-        let Some((&(axis, n), rest)) = over.split_first() else {
+    fn fold(&mut self, acc: Acc, over: &[Over], x: NodeId, at: &[Ix]) -> Res<ValId> {
+        let Some((&first, rest)) = over.split_first() else {
             let v = self.emit(x, at)?;
             return self.cast(acc.dtype, v);
         };
-        let with = |i: VarId| {
-            let mut at = at.to_vec();
-            at[axis] = Ix::var(i);
-            at
+        let count = match first.lane {
+            Some(_) => (first.n + LANES - 1) / LANES,
+            None => first.n,
         };
-        let Some(size) = block_size(n) else {
-            return self.accumulate(acc, n, |b, to, i| {
-                let val = b.fold(acc, rest, x, &with(i))?;
+        let one = |b: &mut Self, to: AccId, position: &Ix| {
+            b.element(first, position, |b, i| {
+                let mut at = at.to_vec();
+                at[first.axis] = i;
+                let val = b.fold(acc, rest, x, &at)?;
                 b.push(Stmt::Accumulate { acc: to, val });
                 Ok(())
-            });
+            })
         };
-        let blocks = (n + size - 1) / size;
-        self.accumulate(acc, blocks, |b, total, outer| {
-            let val = b.accumulate(acc, size, |b, part, inner| {
-                let i = b.var(n);
+        let Some(size) = block_size(count) else {
+            return self.accumulate(acc, count, Exec::Seq, |b, to, i| one(b, to, &Ix::var(i)));
+        };
+        let blocks = (count + size - 1) / size;
+        self.accumulate(acc, blocks, Exec::Seq, |b, total, outer| {
+            let val = b.accumulate(acc, size, Exec::Seq, |b, part, inner| {
                 let ix = Ix::sum([(&Ix::var(outer), size), (&Ix::var(inner), 1)], 0, &b.k);
-                let body = b.scoped(|b| {
-                    let val = b.fold(acc, rest, x, &with(i))?;
-                    b.push(Stmt::Accumulate { acc: part, val });
-                    Ok(())
-                })?;
-                b.push(Stmt::Let { var: i, ix, body });
-                Ok(())
+                one(b, part, &ix)
             })?;
             b.push(Stmt::Accumulate { acc: total, val });
             Ok(())
         })
+    }
+
+    /// Bindet das Element an `position` der Achse, falls es existiert.
+    fn element(
+        &mut self,
+        o: Over,
+        position: &Ix,
+        f: impl FnOnce(&mut Self, Ix) -> Res<()>,
+    ) -> Res<()> {
+        let ix = match o.lane {
+            Some(l) => Ix::sum([(position, LANES), (&Ix::var(l), 1)], 0, &self.k),
+            None => position.clone(),
+        };
+        if ix.range(&self.k).within(o.n) {
+            return f(self, ix);
+        }
+        let var = self.inner_var(o.n);
+        let body = self.scoped(false, |b| f(b, Ix::var(var)))?;
+        self.push(Stmt::Let { var, ix, body });
+        Ok(())
     }
 
     /// Schleife ueber 0..n mit neuem Akkumulator; liefert dessen Endwert.
@@ -401,18 +869,87 @@ impl Builder<'_> {
         &mut self,
         acc: Acc,
         n: i64,
+        exec: Exec,
         body: impl FnOnce(&mut Self, AccId, VarId) -> Res<()>,
     ) -> Res<ValId> {
         self.k.accs.push(acc);
         let to = AccId(self.k.accs.len() as u32 - 1);
-        let var = self.var(n);
-        let body = self.scoped(|b| body(b, to, var))?;
+        let var = self.inner_var(n);
+        let body = self.scoped(exec == Exec::Lane, |b| body(b, to, var))?;
         self.push(Stmt::Loop {
             var,
-            exec: Exec::Seq,
+            exec,
             carries: vec![to],
             body,
         });
         self.def(Val::Acc(to))
     }
+}
+
+/// Gewaehlte innere Achse eines Matrixprodukts.
+struct Inner {
+    extent: i64,
+    /// Summenachsen, die darin aufgehen; aus `a` und `b` schon entfernt.
+    merged: Vec<VarId>,
+    /// Schritt in den beiden Operanden.
+    steps: (i64, i64),
+    a: Ix,
+    b: Ix,
+}
+
+/// Quellindex einer View, ausser Pad.
+pub fn view_index(v: &ViewOp, from: &[u64], at: &[Ix], r: &impl Ranges) -> Option<Vec<Ix>> {
+    Some(match v {
+        ViewOp::Reshape(to) => unravel(&flat(at, to.dims(), r), from, r),
+        ViewOp::Permute(p) => {
+            let mut src = vec![Ix::constant(0); from.len()];
+            for (&axis, a) in p.iter().zip(at) {
+                src[usize::from(axis)] = a.clone();
+            }
+            src
+        }
+        ViewOp::Expand(_) => from
+            .iter()
+            .zip(at)
+            .map(|(&d, a)| if d == 1 { Ix::constant(0) } else { a.clone() })
+            .collect(),
+        ViewOp::Slice { start, step, .. } => at
+            .iter()
+            .zip(start.iter().zip(step))
+            .map(|(a, (&start, &step))| Ix::sum([(a, step as i64)], start as i64, r))
+            .collect(),
+        ViewOp::Window {
+            axis,
+            stride,
+            dilation,
+            ..
+        } => {
+            let a = usize::from(*axis);
+            let parts = [(&at[a], *stride as i64), (&at[a + 1], *dilation as i64)];
+            [&at[..a], &[Ix::sum(parts, 0, r)], &at[a + 2..]].concat()
+        }
+        ViewOp::Pad { .. } => return None,
+    })
+}
+
+/// Laufen die Ladezugriffe ueberwiegend entlang einer reduzierten oder inneren Achse durch den
+/// Speicher? `outer` sind die uebrigen Variablen.
+fn reduces_along_memory(k: &Kernel, outer: &BTreeSet<VarId>) -> bool {
+    let counts = crate::cost::evaluations(k);
+    let (mut along, mut across) = (0.0, 0.0);
+    for ((v, _), n) in k.vals.iter().zip(counts) {
+        let Val::Load { at, .. } = v else { continue };
+        for (a, c) in at.terms() {
+            if let (Atom::Var(v), 1) = (a, c)
+                && k.vars[v.index()] > 1
+            {
+                *if outer.contains(v) {
+                    &mut across
+                } else {
+                    &mut along
+                } += n;
+            }
+        }
+    }
+    along > across
 }

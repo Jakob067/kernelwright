@@ -20,7 +20,7 @@ target/release/kw edges > "$log/7-randwerte" 2>&1 & pids+=($!)
 { target/release/kw replay --against loops tests/cases/*.txt &&
   target/release/kw edges --against loops &&
   target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" &&
-  target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" --skip parallelize
+  target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" --skip all
 } > "$log/6-schleifen" 2>&1 & pids+=($!)
 .venv/bin/python tests/test_torch.py Mapping > "$log/8-torch" 2>&1 & pids+=($!)
 rc=0

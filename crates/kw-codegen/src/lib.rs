@@ -2,4 +2,4 @@
 
 mod msl;
 
-pub use msl::{CodegenError, PRELUDE, msl};
+pub use msl::{CodegenError, msl, prelude};

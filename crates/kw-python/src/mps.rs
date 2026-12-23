@@ -201,13 +201,15 @@ unsafe impl Sync for Executable {}
 #[pymethods]
 impl Executable {
     #[new]
-    #[pyo3(signature = (graph, *, parallelize = true))]
-    fn new(py: Python<'_>, graph: &Graph, parallelize: bool) -> PyResult<Self> {
+    #[pyo3(signature = (graph, *, skip = Vec::new()))]
+    fn new(py: Python<'_>, graph: &Graph, skip: Vec<String>) -> PyResult<Self> {
         let gpu = Gpu::get(py)?;
         let graph = &graph.0;
         let outputs = graph.outputs().iter().map(|&o| graph.ty(o));
         let inputs = graph.input_types().into_iter();
-        let program = lower(graph, Options { parallelize }).map_err(error)?;
+        let options = Options::without(skip.iter().map(String::as_str))
+            .map_err(|p| PyTypeError::new_err(format!("Pass '{p}' unbekannt")))?;
+        let program = lower(graph, options).map_err(error)?;
         Ok(Self {
             program: kw_runtime::Executable::new(&gpu.metal, program).map_err(error)?,
             inputs: inputs

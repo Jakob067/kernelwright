@@ -1,16 +1,39 @@
 //! Metal Shading Language 4.0. Genauigkeit und Sonderfaelle: DECISIONS.md, D21.
 
-use kw_ir::loops::{Acc, Atom, Exec, Ix, Kernel, Ranges, Stmt, Val, ValId, VarId, atom_range};
+use kw_ir::loops::{
+    Acc, AccId, Atom, Exec, Ix, Kernel, LANES, MemId, Ranges, Stmt, Tile, TileAxis, Val, ValId,
+    VarId, atom_range,
+};
 use kw_ir::{BinaryOp, CmpOp, DType, ReduceOp, Scalar, UnaryOp, format_scalar};
 use std::fmt;
 
 /// Kopf jeder Bibliothek. `safe` allein liesse FMA innerhalb eines Ausdrucks zu.
-pub const PRELUDE: &str = "\
+const PRELUDE: &str = "\
 #include <metal_stdlib>
 using namespace metal;
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
 ";
+
+/// Zusaetzlich fuer Kernel mit Kacheln. Kostet rund 90 ms Kompilierzeit.
+const TILES: &str = "\
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+";
+
+/// Kopf fuer eine Bibliothek aus diesen Kerneln.
+pub fn prelude(kernels: &[&Kernel]) -> String {
+    let tiles = kernels.iter().any(|k| has_tile(&k.body));
+    format!("{PRELUDE}{}", if tiles { TILES } else { "" })
+}
+
+fn has_tile(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match s {
+        Stmt::Tile(_) => true,
+        Stmt::Loop { body, .. } | Stmt::Let { body, .. } => has_tile(body),
+        _ => false,
+    })
+}
 
 /// Bindungsstellen fuer Puffer (Metal Feature Set Tables).
 const MAX_BUFFERS: usize = 31;
@@ -22,6 +45,11 @@ pub enum CodegenError {
     IndexOverflow(String),
     /// Reduktion auf einem Datentyp ohne neutrales Element.
     NoNeutral(Acc),
+    /// `matmul2d` verlangt Vielfache von 8, mindestens eines davon ein Vielfaches von 16.
+    TileSize {
+        rows: i64,
+        cols: i64,
+    },
 }
 
 impl fmt::Display for CodegenError {
@@ -30,6 +58,7 @@ impl fmt::Display for CodegenError {
             Self::TooManyBuffers(n) => write!(f, "{n} Puffer, Metal bindet {MAX_BUFFERS}"),
             Self::IndexOverflow(e) => write!(f, "Index {e} kann 64 Bit verlassen"),
             Self::NoNeutral(a) => write!(f, "{} auf {} hat kein Neutrales", a.op.name(), a.dtype),
+            Self::TileSize { rows, cols } => write!(f, "matmul2d kann keine {rows}x{cols}-Kacheln"),
         }
     }
 }
@@ -49,17 +78,39 @@ pub fn msl(k: &Kernel, name: &str) -> Res<String> {
         out: format!("[[max_total_threads_per_threadgroup({threads})]]\nkernel void {name}("),
         depth: 1,
         open: vec![false; k.accs.len()],
+        simd: false,
+        lane: false,
     };
+    let mut tiled = vec![false; k.mems.len()];
+    mark_tiled(&k.body, &mut tiled);
     for (i, m) in k.mems.iter().enumerate() {
-        let access = if m.writable { "" } else { "const " };
+        // `tensor` nimmt keine const-Zeiger an, matmul2d keine const-Elemente.
+        let access = if m.writable || tiled[i] { "" } else { "const " };
         let ty = type_name(m.dtype);
         e.out += &format!("\n    {access}device {ty}* m{i} [[buffer({i})]],");
     }
     e.out += "\n    uint3 group_at [[threadgroup_position_in_grid]],";
+    if k.uses_simd() {
+        e.out += "\n    ushort simd_at [[simdgroup_index_in_threadgroup]],";
+        e.out += "\n    ushort lane_at [[thread_index_in_simdgroup]],";
+    }
     e.out += "\n    uint3 thread_at [[thread_position_in_threadgroup]]) {\n";
     e.body(&k.body)?;
     e.out += "}\n";
     Ok(e.out)
+}
+
+fn mark_tiled(body: &[Stmt], out: &mut [bool]) {
+    for s in body {
+        match s {
+            Stmt::Tile(t) => {
+                out[t.a.0.index()] = true;
+                out[t.b.0.index()] = true;
+            }
+            Stmt::Loop { body, .. } | Stmt::Let { body, .. } => mark_tiled(body, out),
+            _ => {}
+        }
+    }
 }
 
 /// Typ von Variablen und Pufferelementen. bf16 liegt als Bitmuster in ushort: als bfloat bewegt,
@@ -161,6 +212,13 @@ fn unary(o: UnaryOp, d: DType, x: &str) -> String {
     }
 }
 
+fn folding(o: ReduceOp) -> BinaryOp {
+    match o {
+        ReduceOp::Sum => BinaryOp::Add,
+        ReduceOp::Max => BinaryOp::Max,
+    }
+}
+
 fn binary(o: BinaryOp, d: DType, a: &str, b: &str) -> String {
     let (x, y) = (number(d, a), number(d, b));
     let arithmetic = |op: char| {
@@ -232,6 +290,14 @@ impl Index {
     }
 }
 
+/// Kacheloperand fuer `tensor`: Schritt 1 entlang der ersten Achse, `step` entlang der zweiten.
+struct Operand {
+    base: String,
+    /// Die eigene Achse (Zeilen von A, Spalten von B) ist die mit Schritt 1.
+    transposed: bool,
+    step: i64,
+}
+
 fn needs_long(reach: i128) -> bool {
     reach > i32::MAX.into()
 }
@@ -246,6 +312,26 @@ struct Emitter<'a> {
     depth: usize,
     /// Akkumulatoren, deren aeusserste tragende Schleife gerade offen ist.
     open: Vec<bool>,
+    /// Innerhalb der Simd-Schleife; dort innerhalb einer Lane-Schleife oder Kachel.
+    simd: bool,
+    lane: bool,
+}
+
+/// Traegt eine Lane-Schleife innerhalb von `body` den Akkumulator?
+fn across_lanes(body: &[Stmt], acc: AccId) -> bool {
+    body.iter().any(|s| match s {
+        Stmt::Loop {
+            exec,
+            carries,
+            body,
+            ..
+        } => {
+            carries.contains(&acc) && (*exec == Exec::Lane || across_lanes(body, acc))
+                || across_lanes(body, acc)
+        }
+        Stmt::Let { body, .. } => across_lanes(body, acc),
+        _ => false,
+    })
 }
 
 impl Emitter<'_> {
@@ -391,20 +477,46 @@ impl Emitter<'_> {
                     let axis = ["x", "y", "z"][usize::from(*axis)];
                     format!("const {ty} {} = {ty}({what}.{axis});", v.text)
                 };
+                let (i, n) = (&v.text, self.k.vars[var.index()]);
                 match exec {
-                    Exec::Group(a) => self.line(&builtin("group_at", a)),
-                    Exec::Thread(a) => self.line(&builtin("thread_at", a)),
+                    Exec::Group(a) => {
+                        self.line(&builtin("group_at", a));
+                        self.body(body)?;
+                    }
+                    Exec::Thread(a) => {
+                        self.line(&builtin("thread_at", a));
+                        self.body(body)?;
+                    }
+                    Exec::Simd => {
+                        self.line(&format!("const {ty} {i} = {ty}(simd_at);"));
+                        self.simd = true;
+                        self.body(body)?;
+                        self.simd = false;
+                    }
+                    Exec::Lane => {
+                        self.lane = true;
+                        self.line("{");
+                        self.depth += 1;
+                        self.line(&format!("const {ty} {i} = {ty}(lane_at);"));
+                        if n < LANES {
+                            self.block(&format!("if ({i} < {n}) "), body)?;
+                        } else {
+                            self.body(body)?;
+                        }
+                        self.depth -= 1;
+                        self.line("}");
+                        self.lane = false;
+                    }
                     Exec::Seq => {
-                        let (i, n) = (&v.text, self.k.vars[var.index()]);
                         let head = format!("for ({ty} {i} = 0; {i} < {n}; ++{i}) ");
                         self.block(&head, body)?;
                     }
                 }
-                if *exec != Exec::Seq {
-                    self.body(body)?;
-                }
                 for a in opened {
                     self.open[a.index()] = false;
+                    if across_lanes(std::slice::from_ref(s), *a) {
+                        self.combine(*a);
+                    }
                 }
                 Ok(())
             }
@@ -429,20 +541,184 @@ impl Emitter<'_> {
             }
             Stmt::Store { mem, at, val } => {
                 let at = self.ix(at)?.text;
-                self.line(&format!("m{}[{at}] = v{};", mem.0, val.0));
+                // Ausserhalb von Lane rechnen alle Spuren denselben Wert.
+                let once = if self.simd && !self.lane {
+                    "if (lane_at == 0) "
+                } else {
+                    ""
+                };
+                self.line(&format!("{once}m{}[{at}] = v{};", mem.0, val.0));
                 Ok(())
             }
             Stmt::Accumulate { acc, val } => {
                 let a = self.k.accs[acc.index()];
-                let op = match a.op {
-                    ReduceOp::Sum => BinaryOp::Add,
-                    ReduceOp::Max => BinaryOp::Max,
-                };
+                let op = folding(a.op);
                 let (acc, val) = (format!("a{}", acc.0), format!("v{}", val.0));
                 self.line(&format!("{acc} = {};", binary(op, a.dtype, &acc, &val)));
                 Ok(())
             }
+            Stmt::Tile(t) => self.tile(t),
         }
+    }
+
+    /// Vereinigt die Teilergebnisse der Spuren zu einem Wert, den danach alle haben. Ein Baum der
+    /// Tiefe 5 mit fester Reihenfolge; `simd_sum` und `simd_max` sichern weder Rundung noch NaN zu.
+    fn combine(&mut self, acc: AccId) {
+        let a = self.k.accs[acc.index()];
+        let (op, name, ty) = (folding(a.op), format!("a{}", acc.0), type_name(a.dtype));
+        for step in [16, 8, 4, 2, 1] {
+            let other = match a.dtype {
+                DType::I64 => {
+                    format!(
+                        "as_type<long>(simd_shuffle_xor(as_type<int2>({name}), ushort({step})))"
+                    )
+                }
+                DType::Bool => format!("bool(simd_shuffle_xor(uchar({name}), ushort({step})))"),
+                _ => format!("simd_shuffle_xor({name}, ushort({step}))"),
+            };
+            self.line("{");
+            self.depth += 1;
+            self.line(&format!("const {ty} other = {other};"));
+            // Beide Partner rechnen in derselben Reihenfolge, sonst koennte max(+0, -0) abweichen.
+            self.line(&format!("const bool low = (lane_at & {step}) == 0;"));
+            self.line(&format!("const {ty} x = low ? {name} : other;"));
+            self.line(&format!("const {ty} y = low ? other : {name};"));
+            self.line(&format!("{name} = {};", binary(op, a.dtype, "x", "y")));
+            self.depth -= 1;
+            self.line("}");
+        }
+    }
+
+    fn tile(&mut self, t: &Tile) -> Res<()> {
+        let extent = |v: VarId| self.k.vars[v.index()];
+        let (rows, cols) = (extent(t.rows.step), extent(t.cols.step));
+        if rows % 8 != 0 || cols % 8 != 0 || (rows % 16 != 0 && cols % 16 != 0) {
+            return Err(CodegenError::TileSize { rows, cols });
+        }
+        let id = t.acc.0;
+        let a = self.operand(t, &t.rows, &t.a)?;
+        let b = self.operand(t, &t.cols, &t.b)?;
+        let number = |d: DType| {
+            if d == DType::BF16 {
+                "bfloat"
+            } else {
+                type_name(d)
+            }
+        };
+        let element = |m: MemId| number(self.k.mems[m.index()].dtype);
+        let (ta, tb) = (element(t.a.0), element(t.b.0));
+
+        self.line(&format!(
+            "constexpr auto d{id} = mpp::tensor_ops::matmul2d_descriptor({rows}, {cols}, \
+             static_cast<int>(dynamic_extent), {}, {}, false, \
+             mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate);",
+            a.transposed, !b.transposed
+        ));
+        self.line(&format!(
+            "mpp::tensor_ops::matmul2d<d{id}, execution_simdgroup> op{id};"
+        ));
+        for (name, ty) in [("A", ta), ("B", tb)] {
+            self.line(&format!(
+                "using {name}{id} = tensor<device {ty}, dextents<int, 2>, tensor_inline>;"
+            ));
+        }
+        self.line(&format!(
+            "auto t{id} = op{id}.get_destination_cooperative_tensor<A{id}, B{id}, float>();"
+        ));
+        self.line("#pragma unroll");
+        self.line(&format!(
+            "for (ushort e = 0; e < t{id}.get_capacity(); ++e) t{id}[e] = 0;"
+        ));
+        for (x, what) in [(&t.rows, "rows"), (&t.cols, "cols")] {
+            let at = self.ix(&x.at)?;
+            let (n, size) = (extent(x.var), extent(x.step));
+            let long = at.long || needs_long(n.into());
+            let ty = if long { "long" } else { "int" };
+            let (n, size) = (literal(n, long), literal(size, long));
+            let at = at.as_width(long);
+            self.line(&format!(
+                "const int {what}{id} = int(min({size}, {n} - {ty}({at})));"
+            ));
+        }
+        let inner = extent(t.inner);
+        let mut depth = 0;
+        for v in &t.over {
+            let (i, n) = (self.var(*v), extent(*v));
+            let ty = if i.long { "long" } else { "int" };
+            let i = i.text;
+            self.line(&format!("for ({ty} {i} = 0; {i} < {n}; ++{i}) {{"));
+            self.depth += 1;
+            depth += 1;
+        }
+        self.line("{");
+        for (name, ty, mem, x, own) in [
+            ("A", ta, t.a.0, &a, format!("rows{id}")),
+            ("B", tb, t.b.0, &b, format!("cols{id}")),
+        ] {
+            let (first, second) = if x.transposed {
+                (own, inner.to_string())
+            } else {
+                (inner.to_string(), own)
+            };
+            self.line(&format!(
+                "  {name}{id} x{name}((device {ty}*)(m{} + {}), dextents<int, 2>({first}, {second}), \
+                 array<int, 2>{{1, {}}});",
+                mem.0, x.base, x.step
+            ));
+        }
+        self.line(&format!("  op{id}.run(xA, xB, t{id});"));
+        self.line("}");
+        for _ in 0..depth {
+            self.depth -= 1;
+            self.line("}");
+        }
+
+        self.line("#pragma unroll");
+        self.line(&format!(
+            "for (ushort e = 0; e < t{id}.get_capacity(); ++e) if (t{id}.is_valid_element(e)) {{"
+        ));
+        self.depth += 1;
+        self.line(&format!(
+            "const auto at = t{id}.get_multidimensional_index(e);"
+        ));
+        let (r, c) = (self.var(t.rows.step).text, self.var(t.cols.step).text);
+        self.line(&format!("const int {r} = at[1], {c} = at[0];"));
+        self.line(&format!("if ({r} < rows{id} && {c} < cols{id}) {{"));
+        self.depth += 1;
+        for x in [&t.rows, &t.cols] {
+            let (v, at) = (self.var(x.var), self.ix(&x.at)?);
+            let ty = if v.long { "long" } else { "int" };
+            let step = self.var(x.step).text;
+            let at = at.as_width(v.long);
+            self.line(&format!("const {ty} {} = {at} + {step};", v.text));
+        }
+        self.line(&format!("const float a{id} = t{id}[e];"));
+        self.lane = true;
+        self.body(&t.body)?;
+        self.lane = false;
+        for _ in 0..2 {
+            self.depth -= 1;
+            self.line("}");
+        }
+        Ok(())
+    }
+
+    /// Zerlegt den Index eines Kacheloperanden in Anfang und Schritte.
+    fn operand(&self, t: &Tile, own: &TileAxis, (_, at): &(MemId, Ix)) -> Res<Operand> {
+        let bad = || CodegenError::IndexOverflow(at.to_string());
+        let (step, rest) = at.linear_in(own.var).ok_or_else(bad)?;
+        let (inner, rest) = rest.linear_in(t.inner).ok_or_else(bad)?;
+        let base = Ix::sum([(&rest, 1), (&own.at, step)], 0, self.k);
+        let transposed = inner != 1;
+        let step = if transposed { inner } else { step };
+        if step > i32::MAX.into() {
+            return Err(bad());
+        }
+        Ok(Operand {
+            base: self.ix(&base)?.text,
+            transposed,
+            step,
+        })
     }
 
     fn value(&self, v: &Val) -> Res<String> {

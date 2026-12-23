@@ -1,7 +1,9 @@
 use crate::eval::{InterpError, binary, cast, compare, folding, unary};
 use crate::tensor::Tensor;
 use kw_ir::Scalar;
-use kw_ir::loops::{Ix, Kernel, Program, Slot, Stmt, Val, ValId, verify_program};
+use kw_ir::loops::{
+    Ix, Kernel, MemId, Program, Slot, Stmt, Tile, Val, ValId, VarId, verify_program,
+};
 use std::fmt;
 
 /// Speicherfehler eines laufenden Kernels. Der Verifier beweist, dass die ersten beiden nicht
@@ -154,23 +156,71 @@ impl Machine<'_> {
                     self.accs[a] = Some(binary(op, x, self.vals[val.index()])?);
                 }
             }
+            Stmt::Tile(t) => self.tile(t)?,
         }
         Ok(())
+    }
+
+    /// Jede Reihenfolge der Summe ist erlaubt (D15); diese hier rundet einmal am Ende.
+    fn tile(&mut self, t: &Tile) -> Res<()> {
+        let extent = |v: VarId| self.k.vars[v.index()];
+        let (rows, cols) = (extent(t.rows.step), extent(t.cols.step));
+        for (i, j) in (0..rows).flat_map(|i| (0..cols).map(move |j| (i, j))) {
+            let mut inside = true;
+            for (x, step) in [(&t.rows, i), (&t.cols, j)] {
+                let at = self.ix(&x.at) + step;
+                inside &= (0..self.k.vars[x.var.index()]).contains(&at);
+                self.vars[x.step.index()] = step;
+                self.vars[x.var.index()] = at;
+            }
+            if !inside {
+                continue;
+            }
+            let sum = self.products(t, &t.over)?;
+            self.read[t.acc.index()] = Scalar::f32(sum as f32);
+            self.body(&t.body)?;
+        }
+        Ok(())
+    }
+
+    fn products(&mut self, t: &Tile, over: &[VarId]) -> Res<f64> {
+        let (&var, rest) = over.split_first().unwrap_or((&t.inner, &[]));
+        let last = over.is_empty();
+        let mut sum = 0.0;
+        for i in 0..self.k.vars[var.index()] {
+            self.vars[var.index()] = i;
+            sum += if last {
+                self.number(t.a.0, &t.a.1)? * self.number(t.b.0, &t.b.1)?
+            } else {
+                self.products(t, rest)?
+            };
+        }
+        Ok(sum)
+    }
+
+    fn number(&self, mem: MemId, at: &Ix) -> Res<f64> {
+        let x = self.load(mem, at)?;
+        x.as_float().ok_or(InterpError::DType {
+            op: "tile",
+            dtype: x.dtype(),
+        })
+    }
+
+    fn load(&self, mem: MemId, at: &Ix) -> Res<Scalar> {
+        let (at, mem) = (self.ix(at), mem.0);
+        let slot = usize::try_from(at)
+            .ok()
+            .and_then(|i| self.mems[mem as usize].get(i));
+        slot.copied()
+            .flatten()
+            .ok_or(InterpError::Memory(MemoryError::OutOfBounds { mem, at }))
     }
 
     fn value(&self, v: &Val) -> Res<Scalar> {
         let of = |v: &ValId| self.vals[v.index()];
         match v {
             Val::Const(s) => Ok(*s),
-            Val::Load { mem, at } => {
-                let (at, mem) = (self.ix(at), mem.0);
-                let slot = usize::try_from(at)
-                    .ok()
-                    .and_then(|i| self.mems[mem as usize].get(i));
-                slot.copied()
-                    .flatten()
-                    .ok_or(InterpError::Memory(MemoryError::OutOfBounds { mem, at }))
-            }
+            Val::Load { mem, at } => self.load(*mem, at),
             Val::Inside { ix, bound } => Ok(Scalar::Bool((0..*bound).contains(&self.ix(ix)))),
             Val::Unary(o, a) => unary(*o, of(a)),
             Val::Binary(o, a, b) => binary(*o, of(a), of(b)),

@@ -45,8 +45,17 @@ pub enum Exec {
     Group(u8),
     /// Eine Iteration je Thread der Gruppe.
     Thread(u8),
+    /// Eine Iteration je SIMD-Gruppe der Threadgruppe, statt `Thread`. Alle Spuren fuehren den Rumpf
+    /// gemeinsam aus und berechnen ausserhalb von `Lane` dieselben Werte.
+    Simd,
+    /// Eine Iteration je Spur der SIMD-Gruppe, hoechstens `LANES`. Darf mehrfach nacheinander und
+    /// innerhalb sequenzieller Schleifen stehen.
+    Lane,
     Seq,
 }
+
+/// Spuren je SIMD-Gruppe auf jeder Apple-GPU; die Runtime prueft es je Pipeline.
+pub const LANES: i64 = 32;
 
 /// Zeilenweise linearisierter Puffer.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -146,6 +155,33 @@ pub enum Stmt {
         acc: AccId,
         val: ValId,
     },
+    Tile(Box<Tile>),
+}
+
+/// Achse einer Kachel: `var` = `at` + `step`, der Rumpf laeuft nur fuer Werte im Bereich von `var`.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct TileAxis {
+    /// 0..Kachelgroesse
+    pub step: VarId,
+    pub var: VarId,
+    pub at: Ix,
+}
+
+/// Ausschnitt eines Matrixprodukts, gemeinsam gerechnet von einer SIMD-Gruppe. Fuer jedes Element
+/// (rows, cols): `acc` = Summe von a*b ueber alle `over` und `inner`, danach `body`.
+///
+/// `a` ist linear in rows.var und inner, `b` in cols.var und inner; einer der beiden Schritte ist 1.
+/// Die Summe darf in beliebiger Reihenfolge und mit FMA gebildet werden (D15).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Tile {
+    pub rows: TileAxis,
+    pub cols: TileAxis,
+    pub over: Vec<VarId>,
+    pub inner: VarId,
+    pub acc: AccId,
+    pub a: (MemId, Ix),
+    pub b: (MemId, Ix),
+    pub body: Vec<Stmt>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
@@ -184,6 +220,18 @@ pub struct Grid {
 }
 
 impl Kernel {
+    /// Verlaesst sich der Kernel darauf, dass eine SIMD-Gruppe `LANES` Spuren hat?
+    pub fn uses_simd(&self) -> bool {
+        fn walk(body: &[Stmt]) -> bool {
+            body.iter().any(|s| match s {
+                Stmt::Loop { exec, body, .. } => *exec == Exec::Simd || walk(body),
+                Stmt::Let { body, .. } => walk(body),
+                _ => false,
+            })
+        }
+        walk(&self.body)
+    }
+
     pub fn grid(&self) -> Grid {
         fn walk(k: &Kernel, body: &[Stmt], g: &mut Grid) {
             for s in body {
@@ -195,7 +243,8 @@ impl Kernel {
                         match exec {
                             Exec::Group(a) => g.groups[usize::from(*a)] = n,
                             Exec::Thread(a) => g.threads[usize::from(*a)] = n,
-                            Exec::Seq => {}
+                            Exec::Simd => g.threads[0] = n * LANES.unsigned_abs(),
+                            Exec::Lane | Exec::Seq => {}
                         }
                         walk(k, body, g);
                     }

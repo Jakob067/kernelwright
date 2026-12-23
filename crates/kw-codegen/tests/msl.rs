@@ -1,7 +1,7 @@
 //! Textausgabe. Ob Metal sie annimmt und richtig rechnet, prueft `./check-gpu.sh`.
 #![allow(clippy::unwrap_used)]
 
-use kw_codegen::{CodegenError, msl};
+use kw_codegen::{CodegenError, msl, prelude};
 use kw_ir::FloatFormat;
 use kw_ir::loops::{parse_kernel, verify_kernel};
 
@@ -144,6 +144,73 @@ fn half_division_through_the_reciprocal_rounds_correctly() {
             assert_eq!(got, half(f64::from(a) / f64::from(b)), "{a} / {b}");
         }
     }
+}
+
+const TILE: &str = "\
+kernel {
+  m0 = buffer bf16[100]
+  m1 = buffer bf16[165]
+  m2 = buffer mut f32[660]
+  a0 = reduce.sum f32
+  for i0 in 0..2 group.0 {
+    for i1 in 0..2 simd {
+      tile a0 = m0[i3*5 + i6] x m1[i5 + i6*33] {
+        rows i2 in 0..16 to i3 in 0..20 from i0*16
+        cols i4 in 0..32 to i5 in 0..33 from i1*32
+        inner i6 in 0..5
+        %0 = read a0 : f32
+        m2[i3*33 + i5] <- %0
+      }
+    }
+  }
+}
+";
+
+#[test]
+fn tiles_clip_at_the_edge_and_load_the_tensor_header() {
+    let s = emit(TILE).unwrap();
+    for line in [
+        "device ushort* m0 [[buffer(0)]]",
+        "matmul2d_descriptor(16, 32, static_cast<int>(dynamic_extent), false, false, false,",
+        "const int rows0 = int(min(16, 20 - int((i0 * 16))));",
+        "A0 xA((device bfloat*)(m0 + (i0 * 80)), dextents<int, 2>(5, rows0), array<int, 2>{1, 5});",
+        "B0 xB((device bfloat*)(m1 + (i1 * 32)), dextents<int, 2>(cols0, 5), array<int, 2>{1, 33});",
+        "if (i2 < rows0 && i4 < cols0) {",
+        "const int i3 = (i0 * 16) + i2;",
+        "      m2[(i3 * 33 + i5)] = v0;",
+    ] {
+        assert!(s.contains(line), "{line} fehlt in\n{s}");
+    }
+    let (tile, plain) = (parse_kernel(TILE).unwrap(), parse_kernel(POOL).unwrap());
+    assert!(prelude(&[&plain, &tile]).contains("MetalPerformancePrimitives"));
+    assert!(!prelude(&[&plain]).contains("MetalPerformancePrimitives"));
+    let odd = TILE
+        .replace("i2 in 0..16", "i2 in 0..12")
+        .replace("i0 in 0..2", "i0 in 0..1");
+    let (rows, cols) = (12, 32);
+    assert_eq!(emit(&odd), Err(CodegenError::TileSize { rows, cols }));
+}
+
+/// Jede Spur summiert ihren Teil; danach haben alle dasselbe Ergebnis, und nur eine schreibt.
+#[test]
+fn lanes_combine_in_a_fixed_order_and_store_once() {
+    let s = emit(
+        "kernel {\nm0 = buffer i64[60]\nm1 = buffer mut i64[4]\na0 = reduce.max i64\n\
+         for i0 in 0..4 simd {\nfor i1 in 0..15 lane carries a0 {\n\
+         %0 = load m0[i0*15 + i1] : i64\na0 <- %0\n}\n%1 = read a0 : i64\nm1[i0] <- %1\n}\n}",
+    )
+    .unwrap();
+    assert!(s.contains("max_total_threads_per_threadgroup(128)"), "{s}");
+    assert!(s.contains("if (i1 < 15) {"), "{s}");
+    let mut rest = s.as_str();
+    for step in [16, 8, 4, 2, 1] {
+        let line = format!("as_type<long>(simd_shuffle_xor(as_type<int2>(a0), ushort({step})))");
+        rest = rest
+            .split_once(&line)
+            .unwrap_or_else(|| panic!("{line}\n{s}"))
+            .1;
+    }
+    assert!(rest.contains("if (lane_at == 0) m1[i0] = v1;"), "{s}");
 }
 
 #[test]
