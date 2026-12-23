@@ -152,6 +152,51 @@ fn stagnating_sum_is_rejected() {
     assert!(!b.admits(v[1].data()[0], Scalar::f32(naive)));
 }
 
+fn narrow(d: DType, dims: &[u64], xs: &[f64]) -> Tensor {
+    let data = xs.iter().map(|&x| Scalar::from_f64(d, x).unwrap());
+    Tensor::new(Ty::new(d, dims), data.collect()).unwrap()
+}
+
+/// Summen und Matmul auf f16/bf16 rechnen in f32 und runden einmal (D30). Wer schmal akkumuliert,
+/// faellt durch; die fruehere Schranke mit der Rundungseinheit des schmalen Typs liess das zu.
+#[test]
+fn narrow_accumulation_is_rejected() {
+    for d in [DType::F16, DType::BF16] {
+        let n = 300;
+        let x = narrow(d, &[1, n], &vec![0.1; n as usize]);
+        let ones = narrow(d, &[n, 1], &vec![1.0; n as usize]);
+        let mut naive = Scalar::from_f64(d, 0.0).unwrap();
+        for s in x.data() {
+            naive = Scalar::from_f64(d, naive.as_float().unwrap() + s.as_float().unwrap()).unwrap();
+        }
+        let sum =
+            format!("%0 = input 0 : {d}[1, {n}]\n%1 = reduce.sum axes=[1] %0 : {d}[1]\nreturn %1");
+        let matmul = format!(
+            "%0 = input 0 : {d}[1, {n}]\n%1 = input 1 : {d}[{n}, 1]\n%2 = matmul %0, %1 : {d}[1, 1]\nreturn %2"
+        );
+        for (text, inputs) in [(sum, vec![x.clone()]), (matmul, vec![x, ones])] {
+            let g = parse(&text).unwrap();
+            let want = eval_outputs(&g, &inputs).unwrap()[0].data()[0];
+            for p in [Platform::TorchCpu, Platform::Metal] {
+                let b = bounds_on(p, &g, &inputs)[0];
+                assert!(b.admits(want, want), "{d} {b:?}");
+                assert!(!b.admits(want, naive), "{d} {b:?} laesst {naive:?} zu");
+            }
+        }
+    }
+}
+
+/// 300 * 300 passt nicht in f16, die Summe schon. In f32 gerechnet gibt es kein inf - inf.
+#[test]
+fn half_matmul_has_no_intermediate_overflow() {
+    let g = parse("%0 = input 0 : f16[1, 2]\n%1 = input 1 : f16[2, 1]\n%2 = matmul %0, %1 : f16[1, 1]\nreturn %2").unwrap();
+    let x = [
+        narrow(DType::F16, &[1, 2], &[300.0, 300.0]),
+        narrow(DType::F16, &[2, 1], &[300.0, -299.0]),
+    ];
+    assert_eq!(floats(&eval_outputs(&g, &x).unwrap()[0]), [300.0]);
+}
+
 #[test]
 fn unary_keeps_nan_and_infinity() {
     let x = f(&[3], &[f32::NAN, f32::INFINITY, -1.0]);

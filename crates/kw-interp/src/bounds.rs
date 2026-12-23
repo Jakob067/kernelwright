@@ -578,8 +578,9 @@ fn reduce(p: Platform, op: ReduceOp, xs: &[Arg], v: Scalar) -> Bound {
     let Some(iv) = xs.iter().map(|&x| interval(x)).collect::<Option<Vec<_>>>() else {
         return Unknown;
     };
-    // Summen akkumulieren in f32, auch fuer f16 und bf16.
-    let min = FloatFormat::F32.min_normal();
+    // Summen akkumulieren in f32, auch fuer f16 und bf16, und runden dann einmal.
+    let acc = FloatFormat::F32;
+    let min = acc.min_normal();
     match op {
         ReduceOp::Sum if p == Platform::Metal => {
             let xs: Vec<_> = xs.iter().map(|&x| p.flushed_below(x, min)).collect();
@@ -601,10 +602,10 @@ fn reduce(p: Platform, op: ReduceOp, xs: &[Arg], v: Scalar) -> Bound {
                 return Exact;
             }
             // Zwischensummen duerfen in keiner Reihenfolge ueberlaufen.
-            if abs >= f.overflow_threshold() && xs.len() > 1 {
+            if abs >= acc.overflow_threshold() && xs.len() > 1 {
                 return Unknown;
             }
-            let e = (n - 1.0).min(4.0 * n.sqrt()) * f.unit_roundoff() * abs;
+            let e = (n - 1.0).min(4.0 * n.sqrt()) * acc.unit_roundoff() * abs;
             let lo = iv.iter().map(|x| x.0).sum::<f64>() - e;
             let hi = iv.iter().map(|x| x.1).sum::<f64>() + e;
             rounded(f, &[lo, hi], Arith)

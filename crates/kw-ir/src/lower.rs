@@ -1,6 +1,6 @@
 use crate::graph::{Graph, IrError};
 use crate::op::{BinaryOp, Composite, NodeId, Op, ReduceOp, ViewOp};
-use crate::types::Shape;
+use crate::types::{DType, Shape};
 
 /// Definition von `Composite` ueber Grundoperationen. Vorbedingung: `c` ist in `g` typkorrekt.
 /// Nachbedingung: der Ergebnisknoten hat denselben Typ wie der Composite-Knoten.
@@ -26,10 +26,21 @@ fn expand(g: &mut Graph, x: NodeId, dims: Vec<u64>) -> Result<NodeId, IrError> {
     g.add(Op::View(ViewOp::Expand(Shape::new(dims)), x))
 }
 
+/// f16 und bf16 rechnen in f32 und runden einmal, wie jede BLAS. In f32 sind ihre Produkte exakt.
 fn mul_sum(g: &mut Graph, a: NodeId, b: NodeId, axes: Box<[u8]>) -> Result<NodeId, IrError> {
-    let x = g.add(Op::Binary(BinaryOp::Mul, a, b))?;
+    let dtype = g.ty(a).dtype;
     let op = ReduceOp::Sum;
-    g.add(Op::Reduce { op, axes, x })
+    if !matches!(dtype, DType::F16 | DType::BF16) {
+        let x = g.add(Op::Binary(BinaryOp::Mul, a, b))?;
+        return g.add(Op::Reduce { op, axes, x });
+    }
+    let (a, b) = (
+        g.add(Op::Cast(DType::F32, a))?,
+        g.add(Op::Cast(DType::F32, b))?,
+    );
+    let x = g.add(Op::Binary(BinaryOp::Mul, a, b))?;
+    let sum = g.add(Op::Reduce { op, axes, x })?;
+    g.add(Op::Cast(dtype, sum))
 }
 
 fn matmul(g: &mut Graph, a: NodeId, b: NodeId) -> Result<NodeId, IrError> {

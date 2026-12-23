@@ -5,7 +5,7 @@ use std::collections::HashSet;
 pub struct Decomposed {
     pub graph: Graph,
     /// Knoten, die nie in einen Puffer geschrieben, sondern am Verwendungsort berechnet werden:
-    /// die Produkte von Matmul/Conv. Als Puffer waeren sie so gross wie die Zahl der Multiplikationen.
+    /// das Innere von Matmul/Conv. Als Puffer waere es so gross wie die Zahl der Multiplikationen.
     pub inline: HashSet<NodeId>,
 }
 
@@ -19,8 +19,13 @@ pub fn decompose(g: &Graph) -> Result<Decomposed, IrError> {
         map.push(match op {
             Op::Input(_) => graph.input(n.ty.clone())?,
             Op::Composite(c) => {
+                let first = graph.nodes().len();
                 let out = lower_composite(&mut graph, &c)?;
-                inline.extend(products(&graph, out));
+                let mut result = out;
+                while let Op::View(_, x) = graph.node(result).op {
+                    result = x;
+                }
+                inline.extend(graph.ids().take(result.index()).skip(first));
                 out
             }
             op => graph.add(op)?,
@@ -28,13 +33,4 @@ pub fn decompose(g: &Graph) -> Result<Decomposed, IrError> {
     }
     graph.set_outputs(g.outputs().iter().map(|o| map[o.index()]).collect())?;
     Ok(Decomposed { graph, inline })
-}
-
-/// Der Operand der Summe, in die eine Zerlegung muendet.
-fn products(g: &Graph, out: NodeId) -> Option<NodeId> {
-    match &g.node(out).op {
-        Op::View(_, x) => products(g, *x),
-        Op::Reduce { x, .. } => Some(*x),
-        _ => None,
-    }
 }
