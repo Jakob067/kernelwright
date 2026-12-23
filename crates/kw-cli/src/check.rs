@@ -1,6 +1,6 @@
 use crate::case::Case;
 use crate::mutate::Mutant;
-use kw_interp::{Bound, InterpError, Tensor, bounds, eval};
+use kw_interp::{Bound, InterpError, Platform, Tensor, bounds, eval};
 use kw_ir::{Scalar, format_scalar};
 use std::fmt;
 
@@ -61,13 +61,13 @@ pub struct Reference {
 impl Reference {
     /// Mit `mutant` rechnet der Interpreter absichtlich falsch; die Schranken gehoeren weiterhin
     /// zum unveraenderten Graphen, sonst erklaerte der Mutant sich selbst fuer unentscheidbar.
-    pub fn new(case: &Case, mutant: Option<&Mutant>) -> Result<Self, InterpError> {
+    pub fn new(case: &Case, p: Platform, mutant: Option<&Mutant>) -> Result<Self, InterpError> {
         let g = &case.graph;
         let values = match mutant {
             None => eval(g, &case.inputs)?,
             Some(m) => m.eval(g, &case.inputs)?,
         };
-        let b = bounds(g, &values)?;
+        let b = bounds(g, &values, p)?;
         let outputs = g
             .outputs()
             .iter()

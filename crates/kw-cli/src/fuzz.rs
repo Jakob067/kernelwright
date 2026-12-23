@@ -4,7 +4,7 @@ use crate::generate::generate;
 use crate::mutate::Mutant;
 use crate::oracle::{Oracle, OracleError};
 use crate::shrink::shrink;
-use kw_interp::{Bound, bounds, eval};
+use kw_interp::{Bound, Platform, bounds, eval};
 use kw_ir::{NodeId, parse, verify};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -53,7 +53,7 @@ pub fn judge(
     oracle: &mut Oracle,
     mutant: Option<&Mutant>,
 ) -> Result<Verdict, OracleError> {
-    let reference = match Reference::new(case, mutant) {
+    let reference = match Reference::new(case, Platform::TorchCpu, mutant) {
         Ok(r) => r,
         Err(e) => return Ok(Verdict::Rejected(format!("Interpreter: {e}"))),
     };
@@ -72,7 +72,7 @@ pub fn judge(
 /// Zaehlt je Operation die Elemente, die dort aus entscheidbaren Operanden unentscheidbar werden.
 fn undecidable_origins(case: &Case) -> Result<BTreeMap<String, u64>, String> {
     let values = eval(&case.graph, &case.inputs).map_err(|e| e.to_string())?;
-    let all = bounds(&case.graph, &values).map_err(|e| e.to_string())?;
+    let all = bounds(&case.graph, &values, Platform::TorchCpu).map_err(|e| e.to_string())?;
     let unknown = |id: NodeId| {
         let b = &all[id.index()];
         b.iter().filter(|b| **b == Bound::Unknown).count() as u64

@@ -31,6 +31,11 @@ impl FloatFormat {
         2 - (1 << (self.exp_bits - 1))
     }
 
+    /// Kleinste positive normale Zahl; Betraege darunter (ausser 0) sind subnormal.
+    pub fn min_normal(self) -> f64 {
+        pow2(self.emin())
+    }
+
     fn inf_bits(self) -> u32 {
         ((1 << self.exp_bits) - 1) << self.man_bits
     }

@@ -2,7 +2,7 @@
 
 use crate::case::Case;
 use crate::rng::Rng;
-use kw_interp::{Bound, Tensor, TensorError, bounds, eval};
+use kw_interp::{Bound, Platform, Tensor, TensorError, bounds, eval};
 use kw_ir::{
     BinaryOp, CmpOp, Composite, DType, FloatFormat, Graph, IrError, NodeId, Op, ReduceOp, Scalar,
     Shape, Ty, UnaryOp, ViewOp,
@@ -335,7 +335,7 @@ impl Gen {
             let id = probe.add(op)?;
             probe.set_outputs(vec![id])?;
             let defined = eval(&probe, &self.inputs)
-                .and_then(|v| bounds(&probe, &v))
+                .and_then(|v| bounds(&probe, &v, Platform::TorchCpu))
                 .is_ok_and(|b| b[id.index()].iter().all(|b| *b != Bound::Unknown));
             if !defined {
                 return Ok(());

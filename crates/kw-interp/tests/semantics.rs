@@ -1,7 +1,7 @@
 //! Von Hand gerechnete Faelle; der breite Vergleich laeuft ueber `kw fuzz` gegen PyTorch.
 #![allow(clippy::unwrap_used)]
 
-use kw_interp::{Bound, InterpError, Tensor, bounds, eval, eval_outputs};
+use kw_interp::{Bound, InterpError, Platform, Tensor, bounds, eval, eval_outputs};
 use kw_ir::{DType, Graph, Scalar, Ty, parse};
 
 fn f(dims: &[u64], xs: &[f32]) -> Tensor {
@@ -25,7 +25,12 @@ fn floats(t: &Tensor) -> Vec<f64> {
 }
 
 fn last_bounds(g: &Graph, inputs: &[Tensor]) -> Vec<Bound> {
-    bounds(g, &eval(g, inputs).unwrap()).unwrap().pop().unwrap()
+    bounds_on(Platform::TorchCpu, g, inputs)
+}
+
+fn bounds_on(p: Platform, g: &Graph, inputs: &[Tensor]) -> Vec<Bound> {
+    let v = eval(g, inputs).unwrap();
+    bounds(g, &v, p).unwrap().pop().unwrap()
 }
 
 const UNARY: &str = "%0 = input 0 : f32[N]\n%1 = OP %0 : f32[N]\nreturn %1";
@@ -142,7 +147,7 @@ fn stagnating_sum_is_rejected() {
         .iter()
         .fold(0f32, |s, x| s + x.as_float().unwrap() as f32);
     assert_eq!(naive, 16_777_216.0);
-    let b = bounds(&g, &v).unwrap()[1][0];
+    let b = bounds(&g, &v, Platform::TorchCpu).unwrap()[1][0];
     assert!(b.admits(v[1].data()[0], Scalar::f32(n as f32)));
     assert!(!b.admits(v[1].data()[0], Scalar::f32(naive)));
 }
@@ -177,7 +182,7 @@ fn wrong_reference_value_is_not_absorbed() {
     for wrong in [1.0 + 4.0 * f32::EPSILON, f32::INFINITY, f32::NAN] {
         let wrong = Scalar::f32(wrong);
         v[2] = Tensor::new(v[2].ty().clone(), vec![wrong]).unwrap();
-        let b = bounds(&g, &v).unwrap()[2][0];
+        let b = bounds(&g, &v, Platform::TorchCpu).unwrap()[2][0];
         assert!(
             !b.admits(wrong, right) && !b.admits(wrong, wrong),
             "{wrong:?}"
@@ -214,4 +219,103 @@ fn pow_is_monotone_down_to_zero() {
     let b = |y: f32| last_bounds(&g, &[one(), one(), f(&[1], &[y])])[0];
     assert!(matches!(b(0.5), Bound::Range(lo, hi) if lo <= 0.0 && hi > 0.0 && hi < 1e-3));
     assert_eq!(b(-0.5), Bound::Unknown); // Pol
+}
+
+/// `x` um `n` darstellbare f32-Werte verschoben.
+fn step(x: f32, n: i32) -> Scalar {
+    Scalar::f32(f32::from_bits((x.to_bits() as i32 + n) as u32))
+}
+
+/// Tabelle 8.1 der Metal-Spezifikation: genau die garantierten ULP, nicht mehr.
+#[test]
+fn metal_bounds_follow_the_specification() {
+    for (op, ulps) in [("exp", 4), ("log", 4), ("sin", 4), ("cos", 4), ("tanh", 5)] {
+        let g = parse(&with(UNARY, op, 1)).unwrap();
+        let x = [f(&[1], &[1.3])];
+        let y = eval(&g, &x).unwrap()[1].data()[0];
+        let near = y.as_float().unwrap() as f32;
+        let b = bounds_on(Platform::Metal, &g, &x)[0];
+        // Der Referenzwert liegt bis zu 0,5 ULP neben dem exakten Ergebnis.
+        for d in [ulps - 1, 1 - ulps] {
+            assert!(b.admits(y, step(near, d)), "{op} {d}: {b:?}");
+        }
+        for d in [ulps + 1, -ulps - 1] {
+            assert!(!b.admits(y, step(near, d)), "{op} {d}: {b:?}");
+        }
+    }
+    // Exaktes Ergebnis 1.0: ULP ist der Abstand zum naeheren Nachbarn, also 2^-24.
+    let g = parse(&with(UNARY, "exp", 1)).unwrap();
+    let b = bounds_on(Platform::Metal, &g, &[f(&[1], &[0.0])])[0];
+    assert_eq!(b, Bound::Range(1.0 - 2f64.powi(-22), 1.0 + 2f64.powi(-22)));
+    let g = parse(&with(BINARY, "pow", 1)).unwrap();
+    let x = [f(&[1], &[1.3]), f(&[1], &[2.7])];
+    let y = eval(&g, &x).unwrap()[2].data()[0];
+    let near = y.as_float().unwrap() as f32;
+    let b = bounds_on(Platform::Metal, &g, &x)[0];
+    assert!(b.admits(y, step(near, 15)) && !b.admits(y, step(near, 17)));
+}
+
+/// Subnormale duerfen auf Metal in jeder Rechenoperation 0 werden, auf der CPU nie, und reine
+/// Bitbewegungen aendern sie auch auf Metal nicht.
+#[test]
+fn metal_may_flush_subnormals_in_arithmetic_only() {
+    let tiny = 1e-40f32;
+    let (zero, want) = (Scalar::f32(-0.0), Scalar::f32(tiny));
+    let g = parse(&with(BINARY, "mul", 1)).unwrap();
+    let x = [f(&[1], &[tiny]), f(&[1], &[1.0])];
+    assert!(bounds_on(Platform::Metal, &g, &x)[0].admits(want, zero));
+    assert!(!bounds_on(Platform::TorchCpu, &g, &x)[0].admits(want, zero));
+    let view = "%0 = input 0 : f32[1]\n%1 = reshape %0 : f32[1, 1]\nreturn %1";
+    let b = bounds_on(Platform::Metal, &parse(view).unwrap(), &x[..1]);
+    assert_eq!(b, [Bound::Exact]);
+    // Zwei normale Zahlen, deren Differenz subnormal ist.
+    let sum = "%0 = input 0 : f32[2]\n%1 = reduce.sum axes=[0] %0 : f32[]\nreturn %1";
+    let g = parse(sum).unwrap();
+    let x = [f(&[2], &[1.5e-38, -1.4e-38])];
+    let want = eval(&g, &x).unwrap()[1].data()[0];
+    assert!(bounds_on(Platform::Metal, &g, &x)[0].admits(want, zero));
+    assert!(!bounds_on(Platform::TorchCpu, &g, &x)[0].admits(want, zero));
+}
+
+#[test]
+fn metal_comparisons_with_subnormals_are_undecidable() {
+    let g = "%0 = input 0 : f32[3]\n%1 = input 1 : f32[3]\n%2 = cmp.lt %0, %1 : bool[3]\nreturn %2";
+    let g = parse(g).unwrap();
+    let x = [f(&[3], &[0.0, 0.0, -1.0]), f(&[3], &[1e-40, 1.0, 1e-40])];
+    let b = bounds_on(Platform::Metal, &g, &x);
+    assert_eq!(b, [Bound::Unknown, Bound::Exact, Bound::Exact]);
+    assert_eq!(last_bounds(&g, &x), [Bound::Exact; 3]);
+    // max waehlt dann irgendeinen der ununterscheidbaren Operanden, aber keinen anderen Wert.
+    let g = parse(&with(BINARY, "max", 1)).unwrap();
+    let x = [f(&[1], &[-1e-40]), f(&[1], &[0.0])];
+    let b = bounds_on(Platform::Metal, &g, &x)[0];
+    let want = Scalar::f32(0.0);
+    assert!(b.admits(want, Scalar::f32(-1e-40)) && b.admits(want, want));
+    assert!(!b.admits(want, Scalar::f32(1e-37)));
+}
+
+/// Metal 8.6: Umwandlungen nach half behalten Subnormale, half -> float ist verlustfrei.
+#[test]
+fn metal_conversions_keep_half_subnormals() {
+    let cast = |from: DType, to: DType| {
+        let t = format!("%0 = input 0 : {from}[1]\n%1 = cast %0 : {to}[1]\nreturn %1");
+        parse(&t).unwrap()
+    };
+    let small = 2f64.powi(-20);
+    let x = Tensor::new(
+        Ty::new(DType::F16, [1]),
+        vec![Scalar::from_f64(DType::F16, small).unwrap()],
+    );
+    let b = bounds_on(
+        Platform::Metal,
+        &cast(DType::F16, DType::F32),
+        &[x.unwrap()],
+    );
+    assert_eq!(b, [Bound::Exact]);
+    let b = bounds_on(
+        Platform::Metal,
+        &cast(DType::F32, DType::F16),
+        &[f(&[1], &[small as f32])],
+    );
+    assert_eq!(b, [Bound::Exact]);
 }

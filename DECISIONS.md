@@ -26,7 +26,7 @@ Format: Entscheidung | Alternativen | Grund | Quelle. „Messung“ verweist auf
 | Bool, Integer, Vergleich, Select, View, Gather | exakt | keine Rundung |
 | add, sub, mul, div, sqrt, recip, cast | 1 ULP | korrekt gerundet wäre 0,5; torch-CPU weicht bei sqrt bis 1 ULP ab (Messung) |
 | exp, log, sin, cos, tanh; PyTorch vs. Interpreter | 2 ULP zwischen gerundeten Werten | x86: 1 ULP auf Stichproben. M5 Pro: erschöpfend über alle 2^32 f32 höchstens 1 (exp, log, tanh) bzw. 2 (sin, cos), `m5pro/ulp_exhaustive.txt` |
-| dieselben, GPU vs. Interpreter | **offen** | aus der Metal-Spezifikation zu übernehmen, siehe PROGRESS |
+| dieselben, Metal vs. Interpreter | f32: 4 ULP (exp, log, sin, cos), 5 (tanh), 16 (pow); f16, bf16: 1 ULP | Metal-Spezifikation 4.1, Tabellen 8.1, 8.3, 8.4, siehe D21 |
 | sum über n | min(n-1, 4·√n)·u·Σ\|x\| | Interpreter summiert in f64. n-1 ist der Worst Case jeder Reihenfolge, aber ab n ≈ 10^6 wertlos (6 % relativ). 4·√n ist die probabilistische Schranke (Higham/Mary 2019) mit λ = 4; sie wird absichtlich rot, wenn eine f32-Summe stagniert (z. B. 10^8 Einsen sequenziell) |
 | max | exakt bis auf ±0 | |
 
@@ -55,3 +55,10 @@ NaN muss auf NaN treffen, Inf auf gleiches Inf. Elemente, deren Vergleich/Overfl
 **D19 Große Tensoren nur für Reduktionen.** Jeder 250. Graph reduziert 2^17 bis 2^20 Elemente, gerechnet wird danach nur mit dem Ergebnis. Vorher stellten 0,4 % der Graphen 95 % der Elemente und verdeckten, dass kleine Graphen mit 1,29 % über dem Deckel für unentscheidbare Elemente lagen.
 
 **D20 Keine Rust-Abhängigkeiten in Etappe A.** Eigene f16/bf16-Umwandlung (erschöpfend getestet) und SplitMix64, damit Seeds nicht von Bibliotheksversionen abhängen.
+
+**D21 GPU-Schranken kommen aus der Metal-Spezifikation 4.1 (4. Juni 2026), festgelegt vor dem ersten GPU-Lauf.**
+- ULP-Werte aus den Tabellen 8.1 (f32, `precise`), 8.3 (half) und 8.4 (bfloat). pow auf half steht dort nicht und bfloat hat keine Mathefunktionen: beides rechnet der Codegen in f32 und rundet einmal, macht höchstens 0,5 + 16/2^13 ULP.
+- Subnormale dürfen vor und nach jeder Rechenoperation 0 werden, Vorzeichen frei (8.1, 8.5). Ausgenommen sind Bitbewegungen (View, Select, Gather, Kopien) und Umwandlungen nach half (8.6). Das ist Hardware-Verhalten: PyTorch-Eager auf MPS rechnet 1e-40·1 = 0. Vergleiche mit subnormalen Operanden sind damit unentscheidbar und fallen unter den 1-%-Deckel.
+- Rundung: korrekt gerundet, aber wahlweise zur geraden Zahl oder zur Null (8.2). Beides liegt innerhalb der 1 ULP aus D8.
+- `math_mode(safe)` lässt FMA innerhalb eines Ausdrucks zu (1.6.3). Der Codegen setzt deshalb zusätzlich `#pragma METAL fp contract(off)`, sonst wäre D6 verletzt.
+- Alternative: erst messen, dann die Schranke setzen. Verworfen, das wäre eine nachträglich passend gemachte Toleranz.

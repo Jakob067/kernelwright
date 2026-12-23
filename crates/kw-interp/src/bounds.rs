@@ -1,5 +1,6 @@
 //! Laufende Fehleranalyse (D8): Menge der Werte, die eine korrekte zweite Implementierung je
 //! Element liefern darf. Intervalle statt Ableitungen, weil sie auch an Knicken und Polen stimmen.
+//! Welche Fehler die Gegenseite machen darf, steht in `Platform`.
 
 use crate::eval::{InterpError, binary_f64, lowered, unary_f64};
 use crate::index::{gather_sources, reduce_groups, view_sources};
@@ -20,16 +21,77 @@ pub enum Bound {
 
 use Bound::{Exact, Range, Unknown};
 
+/// Wer gegen den Interpreter antritt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Platform {
+    /// torch auf der CPU; Schranken aus bench/probes/ulp_exhaustive.py.
+    TorchCpu,
+    /// Metal Shading Language 4.1, Kapitel 8, mit math_mode(safe) und precise-Funktionen (D21).
+    /// Subnormale duerfen vor und nach jeder Rechenoperation 0 werden (8.1, 8.5).
+    Metal,
+}
+
 /// Lokaler Fehler einer Operation, Tabelle D8.
 #[derive(Clone, Copy)]
 enum Local {
     /// Hoechstens 1 ULP neben dem exakten Ergebnis: +, -, *, /, sqrt, recip, cast.
     Arith,
-    /// Hoechstens 2 darstellbare Werte neben dem gerundeten Ergebnis: exp, log, sin, cos, tanh,
-    /// pow. So zaehlt auch die erschoepfende Messung in bench/probes/ulp_exhaustive.py.
-    Transcendental,
+    /// Hoechstens so viele darstellbare Werte neben dem gerundeten Ergebnis.
+    Steps(i64),
+    /// Hoechstens so viele ULP neben dem exakten Ergebnis, ULP wie in Metal 8.4 definiert.
+    Ulps(f64),
 }
-use Local::{Arith, Transcendental};
+use Local::Arith;
+
+impl Platform {
+    /// exp, log, sin, cos, tanh, pow.
+    fn transcendental(self, name: &str, f: FloatFormat) -> Local {
+        match self {
+            Self::TorchCpu => Local::Steps(2),
+            // half: Tabelle 8.3. pow auf half und alles auf bfloat rechnet der Codegen in f32 und
+            // rundet einmal, das sind hoechstens 0,5 + 16/2^13 ULP.
+            Self::Metal if f != FloatFormat::F32 => Local::Ulps(1.0),
+            Self::Metal => Local::Ulps(match name {
+                "pow" => 16.0,
+                "tanh" => 5.0,
+                _ => 4.0,
+            }),
+        }
+    }
+
+    /// Kann der Wert in einem Format mit kleinster normaler Zahl `min` subnormal sein?
+    fn may_flush(self, x: Arg, min: f64) -> bool {
+        self == Self::Metal
+            && interval(x).is_some_and(|(lo, hi)| lo < min && hi > -min && (lo, hi) != (0.0, 0.0))
+    }
+
+    /// Wert, wie ihn eine Rechenoperation sieht oder liefert: subnormal oder 0, Vorzeichen frei.
+    fn flushed_below(self, x: Arg, min: f64) -> Arg {
+        match interval(x) {
+            Some((lo, hi)) if self.may_flush(x, min) => (x.0, Range(lo.min(0.0), hi.max(0.0))),
+            _ => x,
+        }
+    }
+
+    fn flushed(self, x: Arg) -> Arg {
+        match x.0.dtype().float_format() {
+            Some(f) => self.flushed_below(x, f.min_normal()),
+            None => x,
+        }
+    }
+
+    /// max waehlt per Vergleich. Liegen dort subnormale Operanden, sind sie untereinander und von
+    /// 0 nicht unterscheidbar, das Ergebnis ist dann irgendeiner von ihnen.
+    fn max_result(self, any_subnormal: bool, v: Scalar, b: Bound) -> Bound {
+        let Some(z) = v.dtype().float_format().map(FloatFormat::min_normal) else {
+            return b;
+        };
+        match interval((v, b)) {
+            Some((lo, hi)) if any_subnormal && lo < z && hi > -z => Range(lo.min(-z), hi.max(z)),
+            _ => b,
+        }
+    }
+}
 
 impl Bound {
     /// Ist `got` neben dem Referenzwert `want` zulaessig?
@@ -47,19 +109,20 @@ impl Bound {
 type Res<T> = Result<T, InterpError>;
 
 /// Schranken aller Knoten. `values` stammt aus `eval` auf demselben Graphen; Eingaben sind exakt.
-pub fn bounds(g: &Graph, values: &[Tensor]) -> Res<Vec<Vec<Bound>>> {
+pub fn bounds(g: &Graph, values: &[Tensor], p: Platform) -> Res<Vec<Vec<Bound>>> {
     let exact: Vec<Vec<Bound>> = g
         .input_types()
         .iter()
         .map(|t| vec![Exact; t.shape.numel() as usize])
         .collect();
-    bounds_from(g, values, &exact, false)
+    bounds_from(p, g, values, &exact, false)
 }
 
 /// `contracted`: der Graph ist die Zerlegung eines Composite. Dort darf eine Implementierung
 /// mul + add zu FMA zusammenziehen oder breiter akkumulieren, das Produkt wird dann nie gerundet.
 /// Ueberlaeuft es nur durch diese Rundung, haengt das Ergebnis von der Implementierung ab.
 fn bounds_from(
+    p: Platform,
     g: &Graph,
     values: &[Tensor],
     inputs: &[Vec<Bound>],
@@ -68,7 +131,7 @@ fn bounds_from(
     let infinite = |s: Scalar| s.as_float().is_some_and(f64::is_infinite);
     let mut all: Vec<Vec<Bound>> = Vec::with_capacity(g.nodes().len());
     for (id, n) in g.ids().zip(g.nodes()) {
-        let mut b = node_bounds(id, &n.op, values, &all, inputs)?;
+        let mut b = node_bounds(p, id, &n.op, values, &all, inputs)?;
         // Startwert der Summe ist dort ebenfalls frei: lauter -0.0 ergeben je nach BLAS +0.0 oder -0.0.
         if contracted && matches!(n.op, Op::Reduce { .. }) {
             for (b, v) in b.iter_mut().zip(values[id.index()].data()) {
@@ -91,6 +154,7 @@ fn bounds_from(
 }
 
 fn node_bounds(
+    p: Platform,
     id: NodeId,
     op: &Op,
     values: &[Tensor],
@@ -102,6 +166,11 @@ fn node_bounds(
     let arg = |x: NodeId| {
         let (v, b) = (values[x.index()].data(), &all[x.index()]);
         move |i: usize| (v[i], b[i])
+    };
+    // Operand einer Rechenoperation; View, Select und Gather bewegen nur Bits.
+    let num = |x: NodeId| {
+        let x = arg(x);
+        move |i: usize| p.flushed(x(i))
     };
     let dims = |x: NodeId| values[x.index()].dims();
     let each = |f: &dyn Fn(usize, Scalar) -> Bound| -> Vec<Bound> {
@@ -115,20 +184,38 @@ fn node_bounds(
         Op::Input(i) => inputs[*i as usize].clone(),
         Op::Const(_) => vec![Exact],
         Op::Unary(o, x) => {
-            let x = arg(*x);
-            each(&|i, v| unary(*o, x(i), v))
+            let x = num(*x);
+            each(&|i, v| p.flushed((v, unary(p, *o, x(i), v))).1)
         }
         Op::Binary(o, x, y) => {
             let same = x == y;
-            let (x, y) = (arg(*x), arg(*y));
+            if *o == BinaryOp::Max {
+                let (x, y) = (arg(*x), arg(*y));
+                let min = out
+                    .ty()
+                    .dtype
+                    .float_format()
+                    .map_or(0.0, |f| f.min_normal());
+                return Ok(each(&|i, v| {
+                    let any = p.may_flush(x(i), min) || p.may_flush(y(i), min);
+                    let b = if same {
+                        x(i).1
+                    } else {
+                        binary(p, *o, x(i), y(i), v)
+                    };
+                    p.max_result(any && !same, v, b)
+                }));
+            }
+            let (x, y) = (num(*x), num(*y));
             each(&|i, v| {
                 let b = if same { binary_same(*o, x(i)) } else { None };
-                b.unwrap_or_else(|| binary(*o, x(i), y(i), v))
+                let b = b.unwrap_or_else(|| binary(p, *o, x(i), y(i), v));
+                p.flushed((v, b)).1
             })
         }
         Op::Compare(o, x, y) => {
             let same = x == y;
-            let (x, y) = (arg(*x), arg(*y));
+            let (x, y) = (num(*x), num(*y));
             each(&|i, _| match x(i).1 {
                 Range(..) if same => Exact, // endlich, also gleich sich selbst
                 _ => compare(*o, x(i), y(i)),
@@ -145,7 +232,7 @@ fn node_bounds(
         }
         Op::Cast(d, x) => {
             let x = arg(*x);
-            each(&|i, v| cast(*d, x(i), v))
+            each(&|i, v| cast(p, *d, x(i), v))
         }
         Op::Reduce { op, axes, x } => {
             let from = arg(*x);
@@ -154,7 +241,7 @@ fn node_bounds(
                 .zip(out.data())
                 .map(|(g, &v)| {
                     let xs: Vec<_> = g.iter().map(|&i| from(i)).collect();
-                    reduce(*op, &xs, v)
+                    reduce(p, *op, &xs, v)
                 })
                 .collect()
         }
@@ -185,7 +272,7 @@ fn node_bounds(
                 .map(|o| all[o.index()].clone())
                 .collect();
             let inner = crate::eval(&g, &args)?;
-            let b = bounds_from(&g, &inner, &arg_bounds, true)?;
+            let b = bounds_from(p, &g, &inner, &arg_bounds, true)?;
             g.outputs()
                 .iter()
                 .flat_map(|o| b[o.index()].clone())
@@ -222,9 +309,11 @@ fn rounded(f: FloatFormat, ends: &[f64], local: Local) -> Bound {
     let widen = |x: f64, dir: i64| match local {
         _ if x.is_infinite() => x,
         Arith => x + dir as f64 * f.ulp(x),
-        // Jenseits des Formats gibt es keine Nachbarn; 2 ULP plus die Rundung selbst.
-        Transcendental if x.abs() >= limit => x + dir as f64 * 2.5 * f.ulp(x),
-        Transcendental => f.round_and_step(x, 2 * dir),
+        // Jenseits des Formats gibt es keine Nachbarn; n ULP plus die Rundung selbst.
+        Local::Steps(n) if x.abs() >= limit => x + dir as f64 * (n as f64 + 0.5) * f.ulp(x),
+        Local::Steps(n) => f.round_and_step(x, n * dir),
+        // Metal 8.4: auf einer darstellbaren Zahl zaehlt der Abstand zum naeheren Nachbarn.
+        Local::Ulps(n) => x + dir as f64 * n * f.ulp(x.abs().next_down()),
     };
     let lo = widen(ends.iter().copied().fold(f64::INFINITY, f64::min), -1);
     let hi = widen(ends.iter().copied().fold(f64::NEG_INFINITY, f64::max), 1);
@@ -238,7 +327,7 @@ fn rounded(f: FloatFormat, ends: &[f64], local: Local) -> Bound {
     }
 }
 
-fn unary(o: UnaryOp, x: Arg, v: Scalar) -> Bound {
+fn unary(p: Platform, o: UnaryOp, x: Arg, v: Scalar) -> Bound {
     let Some(f) = v.dtype().float_format() else {
         return x.1;
     };
@@ -260,7 +349,9 @@ fn unary(o: UnaryOp, x: Arg, v: Scalar) -> Bound {
         UnaryOp::Floor => Unknown,
         UnaryOp::Recip if spans_zero && !exact => Unknown,
         UnaryOp::Recip | UnaryOp::Sqrt => rounded(f, &ends, Arith),
-        UnaryOp::Exp | UnaryOp::Log | UnaryOp::Tanh => rounded(f, &ends, Transcendental),
+        UnaryOp::Exp | UnaryOp::Log | UnaryOp::Tanh => {
+            rounded(f, &ends, p.transcendental(o.name(), f))
+        }
         UnaryOp::Sin | UnaryOp::Cos => {
             // Lipschitz-Konstante 1
             let mid = x.0.as_float().unwrap_or(f64::NAN);
@@ -270,13 +361,13 @@ fn unary(o: UnaryOp, x: Arg, v: Scalar) -> Bound {
             } else {
                 [(y - d).max(-1.0), (y + d).min(1.0)]
             };
-            rounded(f, &ends, Transcendental)
+            rounded(f, &ends, p.transcendental(o.name(), f))
         }
         UnaryOp::Not => Unknown,
     }
 }
 
-fn binary(o: BinaryOp, a: Arg, b: Arg, v: Scalar) -> Bound {
+fn binary(p: Platform, o: BinaryOp, a: Arg, b: Arg, v: Scalar) -> Bound {
     let Some(f) = v.dtype().float_format() else {
         return logical_or_int(o, a, b);
     };
@@ -318,7 +409,7 @@ fn binary(o: BinaryOp, a: Arg, b: Arg, v: Scalar) -> Bound {
         BinaryOp::Pow => {
             // Monoton in beiden Argumenten auf x > 0, fuer y > 0 auch auf x >= 0. Sonst nur fuer
             // feste ganze Exponenten.
-            let k = Transcendental;
+            let k = p.transcendental(o.name(), f);
             if exact || al > 0.0 || (al >= 0.0 && bl > 0.0) {
                 return rounded(f, &corners, k);
             }
@@ -345,7 +436,6 @@ fn binary_same(o: BinaryOp, x: Arg) -> Option<Bound> {
     match o {
         BinaryOp::Sub => Some(Exact),                            // +0.0
         BinaryOp::Div | BinaryOp::Rem if nonzero => Some(Exact), // 1.0 bzw. 0.0 mit Vorzeichen von x
-        BinaryOp::Max => Some(x.1),
         _ => None,
     }
 }
@@ -406,11 +496,18 @@ fn compare(o: CmpOp, a: Arg, b: Arg) -> Bound {
     if certain { Exact } else { Unknown }
 }
 
-fn cast(d: DType, x: Arg, v: Scalar) -> Bound {
-    let (from, b) = (x.0.dtype(), x.1);
+fn cast(p: Platform, d: DType, x: Arg, v: Scalar) -> Bound {
+    let from = x.0.dtype();
     if from == d {
-        return b;
+        return x.1;
     }
+    // Metal 8.6: half und bfloat -> float ist verlustfrei. Sonst wird aus f32 umgewandelt.
+    let x = if d == DType::F32 {
+        x
+    } else {
+        p.flushed_below(x, FloatFormat::F32.min_normal())
+    };
+    let b = x.1;
     if !from.is_float() {
         let (Exact, Some(f)) = (b, d.float_format()) else {
             return b;
@@ -452,15 +549,22 @@ fn cast(d: DType, x: Arg, v: Scalar) -> Bound {
             if d == DType::F32 || is_exact_nan(x) {
                 return b; // f32 stellt jeden f16/bf16-Wert dar
             }
-            if b == Exact && v.as_float() == x.0.as_float() {
-                return Exact;
+            let r = if b == Exact && v.as_float() == x.0.as_float() {
+                Exact
+            } else {
+                rounded(f, &[lo, hi], Arith)
+            };
+            // Metal 8.6: beim Umwandeln nach half bleiben Subnormale erhalten.
+            if d == DType::F16 {
+                r
+            } else {
+                p.flushed((v, r)).1
             }
-            rounded(f, &[lo, hi], Arith)
         }
     }
 }
 
-fn reduce(op: ReduceOp, xs: &[Arg], v: Scalar) -> Bound {
+fn reduce(p: Platform, op: ReduceOp, xs: &[Arg], v: Scalar) -> Bound {
     let Some(f) = v.dtype().float_format() else {
         return if xs.iter().all(|x| x.1 == Exact) {
             Exact
@@ -474,7 +578,21 @@ fn reduce(op: ReduceOp, xs: &[Arg], v: Scalar) -> Bound {
     let Some(iv) = xs.iter().map(|&x| interval(x)).collect::<Option<Vec<_>>>() else {
         return Unknown;
     };
+    // Summen akkumulieren in f32, auch fuer f16 und bf16.
+    let min = FloatFormat::F32.min_normal();
     match op {
+        ReduceOp::Sum if p == Platform::Metal => {
+            let xs: Vec<_> = xs.iter().map(|&x| p.flushed_below(x, min)).collect();
+            // Jede Zwischensumme darf auf 0 fallen, auch wenn sie erst durch Ausloeschung subnormal
+            // wird. Bei Summen normaler Groesse verschwindet der Zuschlag in der f64-Rundung.
+            let slack = xs.len() as f64 * min;
+            let b = match reduce(Platform::TorchCpu, op, &xs, v) {
+                Range(lo, hi) => Range(lo - slack, hi + slack),
+                b => b,
+            };
+            let to_half = f == FloatFormat::F16;
+            if to_half { b } else { p.flushed((v, b)).1 }
+        }
         ReduceOp::Sum => {
             let n = xs.len() as f64;
             let finite = iv.iter().filter(|(l, _)| l.is_finite());
@@ -497,11 +615,12 @@ fn reduce(op: ReduceOp, xs: &[Arg], v: Scalar) -> Bound {
             let zero = |s: Scalar| s.as_float() == Some(0.0);
             // Vorzeichen der Null haengt von der Reihenfolge ab (D7).
             let sign_free = xs.iter().any(|&(x, b)| zero(x) && (b != Exact || x != v));
-            if lo == hi && !(zero(v) && sign_free) {
+            let b = if lo == hi && !(zero(v) && sign_free) {
                 Exact
             } else {
                 Range(lo, hi)
-            }
+            };
+            p.max_result(xs.iter().any(|&x| p.may_flush(x, f.min_normal())), v, b)
         }
     }
 }

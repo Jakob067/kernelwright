@@ -22,7 +22,7 @@ fn every_mutant_shrinks_to_a_single_operation() {
     for m in MUTANTS {
         let mut fails = |c: &Case| {
             let right = eval_outputs(&c.graph, &c.inputs).unwrap();
-            let wrong = Reference::new(c, Some(m)).unwrap();
+            let wrong = Reference::new(c, kw_interp::Platform::TorchCpu, Some(m)).unwrap();
             wrong.compare(&right).unwrap().1.is_some()
         };
         let case = (0..20_000)
