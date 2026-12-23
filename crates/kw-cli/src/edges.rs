@@ -86,6 +86,15 @@ fn edge(
     inputs: Vec<(DType, Vec<Scalar>)>,
     build: impl Fn(&mut Graph, &[NodeId]) -> Result<NodeId, IrError>,
 ) -> Result<Option<Edge>, String> {
+    edge_with(name, inputs, |g, x| Ok(vec![build(g, x)?]))
+}
+
+/// `None`, wenn die Operation den Datentyp nicht erlaubt.
+fn edge_with(
+    name: String,
+    inputs: Vec<(DType, Vec<Scalar>)>,
+    build: impl Fn(&mut Graph, &[NodeId]) -> Result<Vec<NodeId>, IrError>,
+) -> Result<Option<Edge>, String> {
     let mut graph = Graph::new();
     let mut nodes = Vec::new();
     let mut tensors = Vec::new();
@@ -97,13 +106,48 @@ fn edge(
     match build(&mut graph, &nodes) {
         Err(IrError::DTypeNotAllowed { .. }) => return Ok(None),
         Err(e) => return Err(format!("{name}: {e}")),
-        Ok(out) => graph.set_outputs(vec![out]).map_err(|e| e.to_string())?,
+        Ok(out) => graph.set_outputs(out).map_err(|e| e.to_string())?,
     }
     let case = Case {
         graph,
         inputs: tensors,
     };
     Ok(Some(Edge { name, case }))
+}
+
+/// Konstanten sind eine eigene Klasse: der GPU-Compiler sieht ihren Wert und formt damit um.
+fn constants(d: DType) -> Vec<Scalar> {
+    match d {
+        DType::Bool => every(d),
+        DType::I32 => [0, -1, 7].map(Scalar::I32).to_vec(),
+        DType::I64 => [0, -1, 7].map(Scalar::I64).to_vec(),
+        DType::F16 | DType::BF16 | DType::F32 => {
+            let values = [3.0, 0.119_567_87, 1.549_804_7, 0.5, -2.0, 0.0];
+            let values = values.iter();
+            values.filter_map(|&x| Scalar::from_f64(d, x)).collect()
+        }
+    }
+}
+
+/// `op` auf allen Werten von `d` und je einer Konstanten, die einmal rechts und einmal links steht.
+fn with_constants(
+    name: &str,
+    d: DType,
+    op: impl Fn(NodeId, NodeId) -> Op,
+) -> Result<Option<Edge>, String> {
+    let all = every(d);
+    let n = all.len() as u64;
+    edge_with(format!("{name} {d}, Konstante"), vec![(d, all)], |g, x| {
+        let mut out = Vec::new();
+        for c in constants(d) {
+            let c = g.add(Op::Const(c))?;
+            let c = g.add(Op::View(ViewOp::Reshape(Shape::new([1])), c))?;
+            let c = g.add(Op::View(ViewOp::Expand(Shape::new([n])), c))?;
+            out.push(g.add(op(x[0], c))?);
+            out.push(g.add(op(c, x[0]))?);
+        }
+        Ok(out)
+    })
 }
 
 pub fn edges() -> Result<Vec<Edge>, String> {
@@ -155,11 +199,13 @@ pub fn edges() -> Result<Vec<Edge>, String> {
             let name = format!("{} {d}", o.name());
             let two = pairs.clone();
             out.push(edge(name, two, |g, x| g.add(Op::Binary(o, x[0], x[1]))));
+            out.push(with_constants(o.name(), d, |a, b| Op::Binary(o, a, b)));
         }
         for &o in CmpOp::ALL {
             let name = format!("{} {d}", o.name());
             let two = pairs.clone();
             out.push(edge(name, two, |g, x| g.add(Op::Compare(o, x[0], x[1]))));
+            out.push(with_constants(o.name(), d, |a, b| Op::Compare(o, a, b)));
         }
         let mixed = pairs[0].1.iter().zip(&pairs[1].1);
         let mixed: Vec<Scalar> = mixed.flat_map(|(&a, &b)| [a, b]).collect();

@@ -174,6 +174,10 @@ fn binary(o: BinaryOp, d: DType, a: &str, b: &str) -> String {
         BinaryOp::Add => arithmetic('+'),
         BinaryOp::Sub => arithmetic('-'),
         BinaryOp::Mul => arithmetic('*'),
+        // `a / c` mit einer Konstanten c macht der Metal-Compiler zu a * half(1 / c), auch mit
+        // math_mode(safe): bis 1,41 ULP, 24 % falsch gerundet (D29). half(float(a) / float(b))
+        // verengt er zurueck auf half. Das hier ist korrekt gerundet, siehe tests/msl.rs.
+        BinaryOp::Div if d == DType::F16 => format!("half(float({a}) * (1.0f / float({b})))"),
         BinaryOp::Div => arithmetic('/'),
         // Auch fuer half ueber float: das Ergebnis ist dort exakt darstellbar, und fmod(half)
         // liefert x - y * trunc(x / y), also +0 statt -0 fuer negative Vielfache.
