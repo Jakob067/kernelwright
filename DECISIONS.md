@@ -25,8 +25,8 @@ Format: Entscheidung | Alternativen | Grund | Quelle. „Messung“ verweist auf
 |---|---|---|
 | Bool, Integer, Vergleich, Select, View, Gather | exakt | keine Rundung |
 | add, sub, mul, div, sqrt, recip, cast | 1 ULP | korrekt gerundet wäre 0,5; torch-CPU weicht bei sqrt bis 1 ULP ab (Messung) |
-| exp, log, sin, cos, tanh; PyTorch vs. Interpreter | 2 ULP | 1 ULP gemessen auf 2 x 20 Mio. Stichproben, nicht erschöpfend, daher +1 |
-| dieselben, GPU vs. Interpreter | **offen** | aus der CUDA-Doku zu übernehmen, siehe PROGRESS |
+| exp, log, sin, cos, tanh; PyTorch vs. Interpreter | 2 ULP zwischen gerundeten Werten | x86: 1 ULP auf Stichproben. M5 Pro: erschöpfend über alle 2^32 f32 höchstens 1 (exp, log, tanh) bzw. 2 (sin, cos), `m5pro/ulp_exhaustive.txt` |
+| dieselben, GPU vs. Interpreter | **offen** | aus der Metal-Spezifikation zu übernehmen, siehe PROGRESS |
 | sum über n | min(n-1, 4·√n)·u·Σ\|x\| | Interpreter summiert in f64. n-1 ist der Worst Case jeder Reihenfolge, aber ab n ≈ 10^6 wertlos (6 % relativ). 4·√n ist die probabilistische Schranke (Higham/Mary 2019) mit λ = 4; sie wird absichtlich rot, wenn eine f32-Summe stagniert (z. B. 10^8 Einsen sequenziell) |
 | max | exakt bis auf ±0 | |
 
@@ -41,3 +41,17 @@ NaN muss auf NaN treffen, Inf auf gleiches Inf. Elemente, deren Vergleich/Overfl
 **D12 `rem` (fmod) prüft das Orakel in f64.** `torch.fmod` liefert in f32 NaN, sobald |a/b| > f32-Maximum ist (Messung: 246.055 von 2 Mio. zufälligen Bitmustern); über f64 waren alle 2 Mio. exakt. `pow`: 2 ULP wie exp/log, gemessen maximal 1 (`ulp2.txt`).
 
 **D13 Zielrechner ist der Mac des Owners, alles lokal, kein Push (Owner).** Damit Backend Metal, sofern Apple Silicon; das ist noch zu prüfen. Preis: Inductor auf MPS ist laut eigenem Quelltext ein Prototyp (`docs/design/00-ir.md`), ein Sieg dort trägt das Endziel nur eingeschränkt. Alle ULP-Messungen stammen von x86/AVX-512 und sind auf dem Mac zu wiederholen.
+
+**D14 Umfang der Graph-IR in Etappe A.** `Dense` aus dem Entwurf entfällt: Gewichte kommen über torch.compile als Eingaben, ein zweiter Weg hätte keinen Nutzer. Div/Rem/Pow nur auf Gleitkomma, weil torch Integer-Division durch 0 als Fehler behandelt. Float -> Integer außerhalb des Zielbereichs und für NaN ist unspezifiziert (torch-CPU: plattformabhängig).
+
+**D15 Composite ist nur bis auf Kontraktion festgelegt.** In Matmul/Conv darf eine Implementierung mul+add zu FMA zusammenziehen, breiter akkumulieren und den Startwert der Summe wählen. Produkte, die nur durch Rundung überlaufen, sind deshalb unentscheidbar, das Vorzeichen einer Null ist frei. Außerhalb von Composite gilt D6 unverändert. Gefunden durch den Fuzzer (BLAS). Alternative: exakte Zerlegung verlangen; dann wäre jede echte BLAS falsch.
+
+**D16 conv2d prüft das Orakel in f64** (wie `rem`, D12). torch-f32 liefert auf dem M5 Pro bei 3x3-Kernen NaN statt inf und 1208,913 statt 1208,953; vermutlich Winograd, nicht am Quelltext geprüft. Folge für F: Ausgabevergleich mit Eager-PyTorch braucht bei Convs eine eigene, vorher festgelegte Toleranz.
+
+**D17 Schranken als Intervalle, unabhängig vom Interpreter-Wert.** Referenz UND Gegenseite müssen im Intervall liegen. Die erste Fassung nahm den Referenzwert ins Intervall auf und hätte dadurch falsche Interpreter-Ergebnisse gedeckt; gefunden durch Mutanten. Alternative Ableitungen (lineare Fehleranalyse): an Knicken und Polen falsch.
+
+**D18 Mutanten gehören zum Gate.** 14 absichtlich falsche Semantiken müssen gefunden werden. Preis: rund 15 s je Lauf. Ohne sie wären D17 und ein Zirkelschluss in den Schranken unbemerkt geblieben.
+
+**D19 Große Tensoren nur für Reduktionen.** Jeder 250. Graph reduziert 2^17 bis 2^20 Elemente, gerechnet wird danach nur mit dem Ergebnis. Vorher stellten 0,4 % der Graphen 95 % der Elemente und verdeckten, dass kleine Graphen mit 1,29 % über dem Deckel für unentscheidbare Elemente lagen.
+
+**D20 Keine Rust-Abhängigkeiten in Etappe A.** Eigene f16/bf16-Umwandlung (erschöpfend getestet) und SplitMix64, damit Seeds nicht von Bibliotheksversionen abhängen.

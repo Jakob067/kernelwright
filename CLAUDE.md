@@ -16,8 +16,15 @@ ML-Compiler in Rust: torch.compile-Backend -> Graph-IR -> Fusion -> Schleifen-IR
 - Mit dem Owner auf Senior-Niveau, Deutsch, knapp: Entscheidungen, Trade-offs, Messwerte, Risiken.
 
 ## Befehle
+Rust liegt auf dem Mac unter `/opt/homebrew/opt/rustup/bin` und fehlt im PATH der Shell.
 ```bash
-uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r bench/probes/requirements.txt
+export PATH=/opt/homebrew/opt/rustup/bin:$PATH
+uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r tests/requirements.txt
+./check.sh                                       # alles vor einem Commit, enthaelt Gate A (ca. 20 s)
+target/release/kw fuzz --seeds 10000..310000 --jobs 10   # breiter Lauf auf anderen Seeds
+target/release/kw show SEED                      # Zufallsfall ausgeben; `kw` allein zeigt alle Befehle
+uv pip install --python .venv/bin/python -r bench/probes/requirements.txt   # zusaetzlich fuer capture.py
+.venv/bin/python bench/probes/ulp_exhaustive.py  # Genauigkeit des Orakels ueber alle f32 (ca. 30 s)
 docs/design/check.sh                             # IR-Entwurf prüfen, Stufen drucken
 .venv/bin/python bench/probes/kernels_cpu.py     # Beispielkernel auf CPU-Shim gegen torch
 .venv/bin/python bench/probes/nvrtc_latency.py   # NVRTC ohne GPU: Kompilierbarkeit und Latenz
@@ -26,4 +33,6 @@ docs/design/check.sh                             # IR-Entwurf prüfen, Stufen dr
 ```
 
 ## Architektur
+`kw-ir` (Graph-IR, Verifier, Text) <- `kw-interp` (`eval` rechnet, `bounds` leitet Toleranzen her) <- `kw-cli` (Generator, Shrinker, Mutanten). `tests/oracle.py` ist absichtlich unabhaengig vom Rust-Code. Fuzz-Funde landen verkleinert in `tests/cases/`.
+
 Kernidee der Schleifen-IR: Semantik ist die sequenzielle Ausführung; `Exec` (Group/Thread/Seq/Unroll/Vector) ist nur eine Abbildung. Typen: `docs/design/ir_types.rs`, Entwurf: `docs/design/00-ir.md`.
