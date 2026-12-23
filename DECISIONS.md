@@ -62,3 +62,17 @@ NaN muss auf NaN treffen, Inf auf gleiches Inf. Elemente, deren Vergleich/Overfl
 - Rundung: korrekt gerundet, aber wahlweise zur geraden Zahl oder zur Null (8.2). Beides liegt innerhalb der 1 ULP aus D8.
 - `math_mode(safe)` lässt FMA innerhalb eines Ausdrucks zu (1.6.3). Der Codegen setzt deshalb zusätzlich `#pragma METAL fp contract(off)`, sonst wäre D6 verletzt.
 - Alternative: erst messen, dann die Schranke setzen. Verworfen, das wäre eine nachträglich passend gemachte Toleranz.
+
+**D22 Schleifen-IR startet kleiner als der Entwurf.** Drin sind Group/Thread/Seq, flache Indizes, geschachtelte Reduktionen und `Let` (abgeleitete Variable, Rumpf läuft nur im Bereich; ersetzt `Guard`). Nicht drin: Unroll, Vector, Shared-/Local-Speicher, FMA, Reduktion über Threads. Sie kommen mit ihrem ersten Nutzer in C/D. Preis: eine Reduktion auf ein Element läuft in einem einzigen Thread, bis D sie verteilt. Totale Semantik: Pad lädt mit begrenztem Index und wählt danach, Gather begrenzt den Index auf die Achse. Kein Kernel kann damit außerhalb lesen, auch nicht bei falschen Daten; ein Index außerhalb liefert dann aber einen beliebigen Wert statt eines Fehlers.
+
+**D23 Indexvereinfachung darf Wertebereiche nie vergrößern.** Davon hängen die Beweise „im Puffer“ und „Division nur auf nichtnegativen Werten“ ab. Die erste Fassung ersetzte `2·(i mod 2) + i div 2` durch `2·i - 3·(i div 2)`: gleicher Wert, Bereich -3..6 statt 0..3. Geprüft an 20.000 Zufallsausdrücken.
+
+**D24 Summen in Blöcken von rund √n, akkumuliert in f32.** Die Rundungstiefe bleibt so unter min(n-1, 4·√n), das ist die Toleranz aus D8. Eine durchlaufende f32-Summe kann sie ab n = 18 verletzen. f16/bf16 werden einmal am Ende gerundet. Preis: zwei Schleifen statt einer. Idee: blocked summation, Higham, Accuracy and Stability, Kap. 4.
+
+**D25 Metal-Codegen: was die Gegenproben erzwungen haben.** (a) bf16 liegt im Kernel als `ushort`-Bitmuster und wird nur zum Rechnen umgedeutet; als `bfloat` ausgewählte subnormale Werte kamen als 0 an. (b) `rem` rechnet auch für half in f32: `fmod(half)` liefert +0 statt -0 für negative Vielfache, das Ergebnis ist in f32 exakt. (c) Konstanten als Bitmuster. (d) Indizes in `int`, wenn die Summe der Beträge aller Terme in 31 Bit passt, sonst `long`; Division immer vorzeichenlos.
+
+**D26 Abhängigkeiten der Runtime: `objc2`, `objc2-foundation`, `objc2-metal`.** Typgeprüfte, aus den Apple-Headern erzeugte Bindings; nur auf macOS, nur mit den benutzten Features. Alternativen: `metal` (als veraltet markiert, verweist auf objc2), eigene `msgSend`-Aufrufe (viel mehr eigenes `unsafe`).
+
+**D27 Kompilier-Cache: Schlüssel ist der Kernel selbst, nur im Speicher.** Struktureller Vergleich statt Hash des Quelltexts, damit keine Kollision möglich ist. Ab 1024 Einträgen fliegen unbenutzte Kernel hinaus; ohne Grenze meldete der Treiber bei 46.000 Kerneln „exceeded compiled variants footprint limit“. Kein eigener Platten-Cache: macOS hält einen je Programm (Gate A auf der GPU: 13,4 s beim ersten, 5,8 s beim zweiten Lauf).
+
+**D28 GPU-Gate besteht aus vier Teilen.** Zufallsgraphen, Mutanten, Randwerte (`kw edges`: jede Operation auf allen 16-Bit-Mustern und auf Paaren von Sonderwerten) und ein Teillauf mit Apples Shader-Validierung. Letztere schreibt ihre Meldungen nur ins Systemlog und liefert bei Fehlzugriffen still 0; deshalb `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` und ein Test, der einen absichtlichen Fehlzugriff verlangt.

@@ -1,0 +1,145 @@
+//! Textausgabe. Ob Metal sie annimmt und richtig rechnet, prueft `./check-gpu.sh`.
+#![allow(clippy::unwrap_used)]
+
+use kw_codegen::{CodegenError, msl};
+use kw_ir::loops::{parse_kernel, verify_kernel};
+
+fn emit(text: &str) -> Result<String, CodegenError> {
+    let k = parse_kernel(text).unwrap();
+    verify_kernel(&k).unwrap();
+    msl(&k, "k")
+}
+
+const POOL: &str = "\
+kernel {
+  m0 = buffer f16[30]
+  m1 = buffer i64[10]
+  m2 = buffer mut f16[10]
+  a0 = reduce.sum f32
+  for i0 in 0..3 group.0 {
+    for i1 in 0..4 thread.0 {
+      let i2 in 0..10 = i0*4 + i1 {
+        %0 = load m1[i2] : i64
+        for i3 in 0..3 seq carries a0 {
+          %1 = load m0[i3 + clamp(%0, 10)*3] : f16
+          %2 = inside(i3 + -1, 2) : bool
+          %3 = const -0.5 : f16
+          %4 = select %2, %1, %3 : f16
+          %5 = cast %4 : f32
+          a0 <- %5
+        }
+        %6 = read a0 : f32
+        %7 = cast %6 : f16
+        m2[i2] <- %7
+      }
+    }
+  }
+}
+";
+
+#[test]
+fn emits_guards_accumulators_and_bit_exact_constants() {
+    let want = "\
+[[max_total_threads_per_threadgroup(4)]]
+kernel void k(
+    const device half* m0 [[buffer(0)]],
+    const device long* m1 [[buffer(1)]],
+    device half* m2 [[buffer(2)]],
+    uint3 group_at [[threadgroup_position_in_grid]],
+    uint3 thread_at [[thread_position_in_threadgroup]]) {
+  const int i0 = int(group_at.x);
+  const int i1 = int(thread_at.x);
+  const int i2 = (i0 * 4 + i1);
+  if (i2 < 10) {
+    const long v0 = m1[i2];
+    float a0 = as_type<float>(0x0u) /* 0.0 */;
+    for (int i3 = 0; i3 < 3; ++i3) {
+      const half v1 = m0[(i3 + int(clamp(v0, 0l, 9l)) * 3)];
+      const bool v2 = (i3 - 1) >= 0;
+      const half v3 = as_type<half>(ushort(0xb800)) /* -0.5 */;
+      const half v4 = as_type<half>(v2 ? as_type<ushort>(v1) : as_type<ushort>(v3));
+      const float v5 = float(v4);
+      a0 = a0 + v5;
+    }
+    const float v6 = a0;
+    const half v7 = half(v6);
+    m2[i2] = v7;
+  }
+}
+";
+    assert_eq!(emit(POOL).unwrap(), want);
+}
+
+/// Ein Element mit Index `ix` aus `len` Elementen.
+fn load(len: i64, extent: i64, ix: &str) -> String {
+    format!(
+        "kernel {{\nm0 = buffer i32[{len}]\nm1 = buffer mut i32[{extent}]\n\
+         for i0 in 0..{extent} seq {{\n%0 = load m0[{ix}] : i32\nm1[i0] <- %0\n}}\n}}"
+    )
+}
+
+#[test]
+fn index_width_follows_the_largest_intermediate_value() {
+    let fits = emit(&load(1 << 31, 1 << 16, "i0*32768")).unwrap();
+    assert!(fits.contains("m0[(i0 * 32768)]"), "{fits}");
+    let wide = emit(&load(1 << 33, 1 << 16, "i0*65537")).unwrap();
+    assert!(wide.contains("m0[(long(i0) * 65537l)]"), "{wide}");
+    // Das Ergebnis passt in int, der Zwischenwert vor der Division nicht.
+    let inner = emit(&load(1 << 20, 1 << 16, "div(i0*65537, 65536)")).unwrap();
+    assert!(
+        inner.contains("m0[long(ulong((long(i0) * 65537l)) / 65536ul)]"),
+        "{inner}"
+    );
+}
+
+#[test]
+fn division_is_unsigned() {
+    let s = emit(&load(8, 24, "mod(div(i0, 2), 7)")).unwrap();
+    assert!(s.contains("m0[int(uint(int(uint(i0) / 2u)) % 7u)]"), "{s}");
+}
+
+#[test]
+fn accumulators_reopen_in_every_iteration() {
+    let s = emit(
+        "kernel {\nm0 = buffer i32[6]\nm1 = buffer mut i32[2]\na0 = reduce.max i32\n\
+         for i0 in 0..2 seq {\nfor i1 in 0..3 seq carries a0 {\n%0 = load m0[i0*3 + i1] : i32\n\
+         a0 <- %0\n}\n%1 = read a0 : i32\nm1[i0] <- %1\n}\n}",
+    )
+    .unwrap();
+    let start = s.find("int a0 = as_type<int>(0x80000000u)").unwrap();
+    assert!(s.find("for (int i0").unwrap() < start && start < s.find("for (int i1").unwrap());
+}
+
+/// Regression: als bfloat ausgewaehlte subnormale Werte kamen als 0 an.
+#[test]
+fn bfloat_moves_as_bits_and_computes_as_number() {
+    let s = emit(
+        "kernel {\nm0 = buffer bf16[2]\nm1 = buffer mut bf16[2]\nfor i0 in 0..2 seq {\n\
+         %0 = load m0[i0] : bf16\n%1 = const 1.0 : bf16\n%2 = cmp.lt %0, %1 : bool\n\
+         %3 = select %2, %0, %1 : bf16\n%4 = add %3, %1 : bf16\n%5 = exp %4 : bf16\n\
+         m1[i0] <- %5\n}\n}",
+    )
+    .unwrap();
+    for line in [
+        "const device ushort* m0",
+        "const ushort v0 = m0[i0];",
+        "const bool v2 = as_type<bfloat>(v0) < as_type<bfloat>(v1);",
+        "const ushort v3 = v2 ? v0 : v1;",
+        "const ushort v4 = as_type<ushort>(as_type<bfloat>(v3) + as_type<bfloat>(v1));",
+        "as_type<ushort>(bfloat(precise::exp(float(as_type<bfloat>(v4)))));",
+    ] {
+        assert!(s.contains(line), "{line} fehlt in\n{s}");
+    }
+}
+
+#[test]
+fn limits_are_typed_errors() {
+    let mems: String = (0..31).map(|i| format!("m{i} = buffer f32[1]\n")).collect();
+    let k =
+        format!("kernel {{\n{mems}m31 = buffer mut f32[1]\n%0 = const 1.0 : f32\nm31[0] <- %0\n}}");
+    assert_eq!(emit(&k), Err(CodegenError::TooManyBuffers(32)));
+    // Garantiert im Puffer, aber das Zwischenergebnis verlaesst i64.
+    let k = "kernel {\nm0 = buffer i64[4]\nm1 = buffer mut i64[4]\nfor i0 in 0..4 seq {\n\
+             %0 = load m0[i0] : i64\n%1 = load m0[clamp(%0*3, 4)] : i64\nm1[i0] <- %1\n}\n}";
+    assert!(matches!(emit(k), Err(CodegenError::IndexOverflow(_))));
+}

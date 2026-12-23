@@ -1,9 +1,12 @@
 use kw_cli::case::Case;
+use kw_cli::check::Stats;
+use kw_cli::edges::{Edge, edges};
 use kw_cli::fuzz::{Config, Failure, Verdict, judge, run};
 use kw_cli::generate::generate;
 use kw_cli::mutate::MUTANTS;
 use kw_cli::subject::Against;
-use kw_ir::Op;
+use kw_codegen::msl;
+use kw_ir::{Op, format_scalar};
 use kw_passes::{Options, lower};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,12 +15,13 @@ use std::time::Instant;
 const USAGE: &str = "\
 kw fuzz    [--seeds A..B] [--jobs N]   Zufallsgraphen gegen den Interpreter; Gate A ist --seeds 0..10000
 kw mutants [--seeds A..B] [--jobs N]   jeder absichtliche Fehler muss gefunden werden
+kw edges                               jede Operation auf Randwerten und allen 16-Bit-Mustern
 kw replay  DATEI...                    gespeicherte Faelle erneut pruefen (tests/cases)
 kw show    SEED                        Fall zu einem Seed ausgeben
-kw kernels SEED|DATEI                  abgesenkte Kernel ausgeben
+kw kernels SEED|DATEI                  abgesenkte Kernel und ihren Metal-Quelltext ausgeben
 Optionen:
-  --against torch|loops                Gegenseite: PyTorch auf der CPU (Standard) oder die
-                                       abgesenkte Schleifen-IR im Interpreter
+  --against torch|loops|metal          Gegenseite: PyTorch auf der CPU (Standard), die abgesenkte
+                                       Schleifen-IR im Interpreter oder die GPU
   --skip parallelize                   Pass weglassen, der die Schleifen auf Threads verteilt
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
@@ -73,11 +77,13 @@ fn command(args: &[String]) -> Result<bool, String> {
     cfg.against = match against {
         "torch" => Against::Torch { python, script },
         "loops" => Against::Loops(options),
+        "metal" => Against::Metal(options),
         a => return Err(format!("Gegenseite '{a}' unbekannt")),
     };
     match (name.as_str(), positional.as_slice()) {
         ("fuzz", []) => fuzz(&cfg),
         ("mutants", []) => mutants(&cfg),
+        ("edges", []) => check_edges(&cfg),
         ("replay", files) if !files.is_empty() => replay(&cfg, files),
         ("show", [seed]) => {
             let seed = seed.parse().map_err(|_| "SEED ist keine Zahl")?;
@@ -98,7 +104,8 @@ fn command(args: &[String]) -> Result<bool, String> {
                 println!("Kernel {} auf {:?}", l.kernel, l.args);
             }
             for (i, k) in p.kernels.iter().enumerate() {
-                print!("\n# {i}\n{k}");
+                let source = msl(k, &format!("kernel_{i}")).map_err(|e| e.to_string())?;
+                print!("\n# {i}\n{k}\n{source}");
             }
             Ok(true)
         }
@@ -217,6 +224,40 @@ fn mutants(cfg: &Config) -> Result<bool, String> {
     }
     println!("{}", if all_found { "GRUEN" } else { "ROT" });
     Ok(all_found)
+}
+
+fn check_edges(cfg: &Config) -> Result<bool, String> {
+    let start = Instant::now();
+    let mut subject = cfg.against.spawn().map_err(|e| e.to_string())?;
+    let (mut stats, mut failed) = (Stats::default(), 0);
+    let all = edges()?;
+    for Edge { name, case } in &all {
+        let verdict = judge(case, subject.as_mut(), None).map_err(|e| format!("{name}: {e}"))?;
+        if let Verdict::Pass(s) = verdict {
+            stats.add(s);
+            continue;
+        }
+        failed += 1;
+        println!("{name}: {}", describe(&verdict));
+        if let Verdict::Mismatch(m) = verdict {
+            // Alle Operationen hier sind elementweise; bei anderen sagt der Index nichts.
+            let operands: Vec<_> = case
+                .inputs
+                .iter()
+                .filter_map(|t| t.data().get(m.element).map(|&s| format_scalar(s)))
+                .collect();
+            println!("  Operanden an dieser Stelle: {}", operands.join(", "));
+        }
+    }
+    println!(
+        "{} Operationen, {} Elemente, davon {} unentscheidbar, {failed} Fehlschlaege, {:.1} s",
+        all.len(),
+        stats.elements,
+        stats.undecidable,
+        start.elapsed().as_secs_f64()
+    );
+    println!("{}", if failed == 0 { "GRUEN" } else { "ROT" });
+    Ok(failed == 0)
 }
 
 fn replay(cfg: &Config, files: &[String]) -> Result<bool, String> {

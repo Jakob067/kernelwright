@@ -20,9 +20,12 @@ Rust liegt auf dem Mac unter `/opt/homebrew/opt/rustup/bin` und fehlt im PATH de
 ```bash
 export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r tests/requirements.txt
-./check.sh                                       # alles vor einem Commit, enthaelt Gate A (ca. 20 s)
+./check.sh                                       # alles vor einem Commit ohne GPU, enthaelt Gate A (ca. 20 s)
+./check-gpu.sh                                   # alles mit GPU, enthaelt Gate B (ca. 20 s)
 target/release/kw fuzz --seeds 10000..310000 --jobs 10   # breiter Lauf auf anderen Seeds
 target/release/kw show SEED                      # Zufallsfall ausgeben; `kw` allein zeigt alle Befehle
+target/release/kw kernels SEED|DATEI             # Schleifen-IR und Metal-Quelltext eines Falls
+target/release/kw replay --against metal DATEI   # Fall auf der GPU; --against loops ohne GPU
 uv pip install --python .venv/bin/python -r bench/probes/requirements.txt   # zusaetzlich fuer capture.py
 .venv/bin/python bench/probes/ulp_exhaustive.py  # Genauigkeit des Orakels ueber alle f32 (ca. 30 s)
 docs/design/check.sh                             # IR-Entwurf prüfen, Stufen drucken
@@ -33,6 +36,6 @@ docs/design/check.sh                             # IR-Entwurf prüfen, Stufen dr
 ```
 
 ## Architektur
-`kw-ir` (Graph-IR, Verifier, Text) <- `kw-interp` (`eval` rechnet, `bounds` leitet Toleranzen her) <- `kw-cli` (Generator, Shrinker, Mutanten). `tests/oracle.py` ist absichtlich unabhaengig vom Rust-Code. Fuzz-Funde landen verkleinert in `tests/cases/`.
+`kw-ir` (Graph-IR und `loops`, je mit Verifier und Text) <- `kw-interp` (`eval` rechnet, `bounds` leitet Toleranzen her, `run_program` fuehrt die Schleifen-IR sequenziell aus). `kw-passes` (Graph -> Schleifen-IR) -> `kw-codegen` (MSL) -> `kw-runtime` (Trait `Backend`, Metal, Cache; einziges `unsafe`). `kw-cli` vergleicht den Interpreter mit torch, Schleifen-IR oder GPU (Generator, Shrinker, Mutanten, Randwerte). `tests/oracle.py` ist absichtlich unabhaengig vom Rust-Code. Fuzz-Funde landen verkleinert in `tests/cases/`.
 
-Kernidee der Schleifen-IR: Semantik ist die sequenzielle Ausführung; `Exec` (Group/Thread/Seq/Unroll/Vector) ist nur eine Abbildung. Typen: `docs/design/ir_types.rs`, Entwurf: `docs/design/00-ir.md`.
+Kernidee der Schleifen-IR: Semantik ist die sequenzielle Ausführung; `Exec` (Group/Thread/Seq/Unroll/Vector) ist nur eine Abbildung. Code: `crates/kw-ir/src/loops/`, Entwurf: `docs/design/00-ir.md`.

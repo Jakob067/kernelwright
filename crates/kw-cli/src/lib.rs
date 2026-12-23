@@ -2,6 +2,7 @@
 
 pub mod case;
 pub mod check;
+pub mod edges;
 pub mod fuzz;
 pub mod generate;
 pub mod mutate;
