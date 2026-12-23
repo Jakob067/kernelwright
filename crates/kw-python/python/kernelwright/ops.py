@@ -307,7 +307,7 @@ def addmm(g, out, self, mat1, mat2, beta=1, alpha=1):
 # --- Umformungen. Die Zielform kennt der Fake-Tensor.
 lowers("view.default", "unsqueeze.default", "squeeze.dims")(lambda g, out, self, *_: self.reshape(out.shape))
 lowers("expand.default")(lambda g, out, self, *_: self.expand(out.shape))
-lowers("clone.default")(lambda g, out, self, memory_format=None: self)
+lowers("clone.default", "alias.default")(lambda g, out, self, memory_format=None: self)
 
 
 @lowers("permute.default")
@@ -344,8 +344,9 @@ lowers("full_like.default")(lambda g, out, self, fill_value, **_: filled(g, out,
 
 
 @lowers("_to_copy.default")
-def to_copy(g, out, self, dtype=None, layout=None, non_blocking=False, memory_format=None):
-    return self.to(out.dtype)  # ein Geraetewechsel (device=) ist absichtlich kein Parameter
+def to_copy(g, out, self, **_):
+    # Ein Geraetewechsel im Inneren ist nicht beobachtbar; Ein- und Ausgaben prueft `inference`.
+    return self.to(out.dtype)
 
 
 def to_graph(gm):

@@ -186,6 +186,7 @@ CASES = {
     "flatten": lambda a, b: -a.flatten(),
     "unsqueeze": lambda a, b: -a.unsqueeze(1),
     "squeeze": lambda a, b: -a[:1].squeeze(0),
+    "detach": lambda a, b: -a.detach(),
     "expand": lambda a, b: -a[:, None].expand(8, 3, 8),
     "permute": lambda a, b: -a.view(2, 4, 8).permute(2, 0, -2),
     "transpose": lambda a, b: a.t() + a,
@@ -197,6 +198,7 @@ CASES = {
     "nach f16": lambda a, b: a.to(torch.float16) * 0.1,
     "nach bf16": lambda a, b: a.to(torch.bfloat16),
     "f16 + a": lambda a, b: a.to(torch.float16) + b,
+    "nach f16, gleiches Geraet": lambda a, b: a.to(a.device, torch.float16),
     "nach Bool": lambda a, b: a.bool(),
     "Bool nach a": lambda a, b: (a > 0).to(a.dtype),
     "Bool * a": lambda a, b: (a > 0) * b,
@@ -358,6 +360,9 @@ class Gpu(Case):
         self.assertEqual(kw.counters["kopierte Eingaben"], 0)
         self.assertEqual(f(x.t()).tolist(), (x.t() * 2).tolist())
         self.assertEqual(kw.counters["kopierte Eingaben"], 1)
+        for dtype in (torch.bool, torch.float16, torch.int64):
+            y = x.reshape(-1).to(dtype)[1:4]  # Versatz von 1, 2 und 8 Byte
+            self.assertEqual(self.compiled(lambda a: a.to(torch.float32) + 1)(y).tolist(), (y.float() + 1).tolist())
 
     def test_keeps_program_order_with_eager_operations(self):
         f = self.compiled(lambda a: a + 1)
@@ -452,6 +457,7 @@ class Gpu(Case):
         self.refuses("Datentyp torch.uint8", lambda a: a + 1, x.to(torch.uint8))
         self.refuses("nur auf mps", lambda a: a + 1, x.cpu())
         self.refuses("nur auf mps", lambda a: (a + 1, torch.ones(3)), x)  # Eager liefert hier einen CPU-Tensor
+        self.refuses("nur auf mps", lambda a: (a + 1).to("cpu"), x)
         self.refuses("nur Inferenz", nn.Linear(3, 3).to("mps"), x, grad=True)
         self.refuses("dynamic=False", lambda a: a + 1, x, dynamic=True)
 
