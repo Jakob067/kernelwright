@@ -20,12 +20,19 @@ pub(crate) fn block_size(n: i64) -> Option<i64> {
     (n > 16).then(|| 1 << n.ilog2().div_ceil(2))
 }
 
-/// Kachelgroesse, die am wenigsten ueber den Rand hinaus rechnet; bei Gleichstand die groesste, denn
-/// sie laedt jeden Operanden am seltensten.
-fn least_waste(m: i64, n: i64) -> [i64; 2] {
-    let work = |[r, c]: &[i64; 2]| ((m + r - 1) / r * r) * ((n + c - 1) / c * c);
-    let sizes = [[16, 32], [8, 32], [16, 16], [8, 16]];
-    sizes.into_iter().min_by_key(work).unwrap_or(sizes[0])
+/// So viele Kacheln lasten die GPU aus, etwa 20 je Kern (gemessen auf dem M5 Pro, D44).
+const ENOUGH_TILES: i64 = 400;
+
+/// Feste Regel fuer die Kachel eines Produkts m x n, das `batch`-mal vorkommt: die groesste, von der
+/// es genug gibt und die hoechstens ein Viertel ueber den Rand hinaus rechnet. Gibt es die nicht,
+/// die kleine mit dem wenigsten Rand.
+fn default_tile(m: i64, n: i64, batch: i64) -> [i64; 2] {
+    let tiles = |[r, c]: [i64; 2]| ((m + r - 1) / r) * ((n + c - 1) / c) * batch;
+    let work = |t: [i64; 2]| tiles(t) * t[0] * t[1];
+    let good = |&t: &[i64; 2]| tiles(t) >= ENOUGH_TILES && 4 * work(t) <= 5 * m * n * batch;
+    let large = [[32, 32], [16, 32]].into_iter().find(good);
+    let small = [[16, 16], [8, 16]].into_iter().min_by_key(|&t| work(t));
+    large.or(small).unwrap_or([16, 16])
 }
 
 fn neutral(a: Acc) -> Res<Scalar> {
@@ -209,9 +216,10 @@ impl<'a> Builder<'a> {
         let batch_dims: Vec<u64> = batch.iter().map(|&a| full[a]).collect();
 
         // Umgebung: Gruppen ueber Spalten, Zeilen und Stapel.
-        let group = self.var(batch_dims.iter().product::<u64>() as i64, 0);
+        let groups = batch_dims.iter().product::<u64>() as i64;
+        let group = self.var(groups, 0);
         let (m, n) = (full[axes.rows] as i64, full[axes.cols] as i64);
-        let tile = s.tile.unwrap_or_else(|| least_waste(m, n));
+        let tile = s.tile.unwrap_or_else(|| default_tile(m, n, groups));
         let (rows, row_tiles) = self.tile_axis(m, tile[0]);
         let (cols, col_tiles) = self.tile_axis(n, tile[1]);
         let simd = self.var(1, 0);
