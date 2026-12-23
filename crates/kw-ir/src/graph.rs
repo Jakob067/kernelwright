@@ -210,30 +210,17 @@ impl Graph {
             Op::Const(s) => Ty::new(s.dtype(), []),
             Op::Unary(u, x) => {
                 let t = self.ty(*x);
-                let ok = match u {
-                    UnaryOp::Not => t.dtype == DType::Bool,
-                    UnaryOp::Neg | UnaryOp::Abs => t.dtype != DType::Bool,
-                    _ => t.dtype.is_float(),
-                };
-                allow(ok, u.name(), t.dtype)?;
+                check_unary(*u, t.dtype)?;
                 t.clone()
             }
             Op::Binary(b, x, y) => {
                 let t = same(*x, *y)?;
-                let ok = match b {
-                    BinaryOp::And | BinaryOp::Or => t.dtype == DType::Bool,
-                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Max => {
-                        t.dtype != DType::Bool
-                    }
-                    BinaryOp::Div | BinaryOp::Rem | BinaryOp::Pow => t.dtype.is_float(),
-                };
-                allow(ok, b.name(), t.dtype)?;
+                check_binary(*b, t.dtype)?;
                 t.clone()
             }
             Op::Compare(c, x, y) => {
                 let t = same(*x, *y)?;
-                let ok = matches!(c, CmpOp::Eq | CmpOp::Ne) || t.dtype != DType::Bool;
-                allow(ok, c.name(), t.dtype)?;
+                check_compare(*c, t.dtype)?;
                 Ty {
                     dtype: DType::Bool,
                     shape: t.shape.clone(),
@@ -252,7 +239,7 @@ impl Graph {
             },
             Op::Reduce { op, axes, x } => {
                 let t = self.ty(*x);
-                allow(t.dtype != DType::Bool, op.name(), t.dtype)?;
+                check_reduce(*op, t.dtype)?;
                 infer_reduce(*op, axes, t)?
             }
             Op::View(v, x) => infer_view(v, self.ty(*x))?,
@@ -292,6 +279,35 @@ pub(crate) fn check_shape(s: &Shape) -> Result<(), IrError> {
     s.checked_numel()
         .map(|_| ())
         .ok_or_else(|| IrError::ShapeTooLarge(s.clone()))
+}
+
+// Datentypregeln der Skalaroperationen; Graph- und Schleifen-IR benutzen dieselben.
+
+pub(crate) fn check_unary(u: UnaryOp, d: DType) -> Result<(), IrError> {
+    let ok = match u {
+        UnaryOp::Not => d == DType::Bool,
+        UnaryOp::Neg | UnaryOp::Abs => d != DType::Bool,
+        _ => d.is_float(),
+    };
+    allow(ok, u.name(), d)
+}
+
+pub(crate) fn check_binary(b: BinaryOp, d: DType) -> Result<(), IrError> {
+    let ok = match b {
+        BinaryOp::And | BinaryOp::Or => d == DType::Bool,
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Max => d != DType::Bool,
+        BinaryOp::Div | BinaryOp::Rem | BinaryOp::Pow => d.is_float(),
+    };
+    allow(ok, b.name(), d)
+}
+
+pub(crate) fn check_compare(c: CmpOp, d: DType) -> Result<(), IrError> {
+    let ok = matches!(c, CmpOp::Eq | CmpOp::Ne) || d != DType::Bool;
+    allow(ok, c.name(), d)
+}
+
+pub(crate) fn check_reduce(op: ReduceOp, d: DType) -> Result<(), IrError> {
+    allow(d != DType::Bool, op.name(), d)
 }
 
 fn allow(ok: bool, op: &'static str, dtype: DType) -> Result<(), IrError> {

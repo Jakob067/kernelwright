@@ -1,7 +1,9 @@
-//! Graph-IR: was berechnet wird. Vertraege: `docs/design/00-ir.md`.
+//! Graph-IR (was berechnet wird) und Schleifen-IR (`loops`, wie es berechnet wird).
+//! Vertraege: `docs/design/00-ir.md`.
 
 mod float;
 mod graph;
+pub mod loops;
 mod lower;
 mod op;
 mod text;

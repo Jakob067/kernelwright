@@ -1,0 +1,197 @@
+//! Schleifen-IR: wie ein Kernel rechnet.
+//!
+//! Semantik ist die sequenzielle Ausfuehrung des Baums, unabhaengig von `Exec`. `Exec` bildet nur
+//! auf die Hardware ab; gueltig ist eine Abbildung, wenn sie diese Semantik erhaelt.
+
+mod index;
+mod program;
+mod text;
+mod verify;
+
+pub use index::{Atom, Interval, Ix, Ranges, atom_range};
+pub use program::{Buffer, Launch, Program, ProgramError, Slot, verify_program};
+pub use text::parse_kernel;
+pub use verify::{KernelError, verify_kernel};
+
+use crate::op::{BinaryOp, CmpOp, ReduceOp, UnaryOp};
+use crate::types::{DType, Scalar};
+
+macro_rules! ids {
+    ($($(#[$m:meta])* $n:ident),* $(,)?) => { $(
+        $(#[$m])*
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+        pub struct $n(pub u32);
+        impl $n {
+            pub fn index(self) -> usize {
+                self.0 as usize
+            }
+        }
+    )* };
+}
+ids!(
+    /// Schleifen- oder abgeleitete Variable.
+    VarId,
+    ValId,
+    /// Reduktions-Akkumulator.
+    AccId,
+    /// Pufferparameter; die Nummer ist die Bindungsstelle.
+    MemId,
+);
+
+/// Wo eine Schleife laeuft. Achse 0..3.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Exec {
+    /// Eine Iteration je Threadgruppe.
+    Group(u8),
+    /// Eine Iteration je Thread der Gruppe.
+    Thread(u8),
+    Seq,
+}
+
+/// Zeilenweise linearisierter Puffer.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Mem {
+    pub dtype: DType,
+    pub len: i64,
+    pub writable: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Acc {
+    pub op: ReduceOp,
+    pub dtype: DType,
+}
+
+/// SSA-Wert. Durch `Stmt::Def` an eine Stelle gebunden, Loads sind damit gegen Stores geordnet.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Val {
+    Const(Scalar),
+    Load {
+        mem: MemId,
+        at: Ix,
+    },
+    /// 0 <= ix < bound
+    Inside {
+        ix: Ix,
+        bound: i64,
+    },
+    Unary(UnaryOp, ValId),
+    Binary(BinaryOp, ValId, ValId),
+    Compare(CmpOp, ValId, ValId),
+    Select(ValId, ValId, ValId),
+    Cast(DType, ValId),
+    /// Erst lesbar, nachdem die aeusserste tragende Schleife geschlossen ist.
+    Acc(AccId),
+}
+
+impl Val {
+    pub fn operands(&self) -> Vec<ValId> {
+        match self {
+            Self::Const(_) | Self::Load { .. } | Self::Inside { .. } | Self::Acc(_) => vec![],
+            Self::Unary(_, a) | Self::Cast(_, a) => vec![*a],
+            Self::Binary(_, a, b) | Self::Compare(_, a, b) => vec![*a, *b],
+            Self::Select(c, t, f) => vec![*c, *t, *f],
+        }
+    }
+
+    pub fn index(&self) -> Option<&Ix> {
+        match self {
+            Self::Load { at: ix, .. } | Self::Inside { ix, .. } => Some(ix),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Stmt {
+    /// `carries`: Akkumulatoren, die ueber diese Schleife reduzieren. Die aeusserste tragende
+    /// Schleife setzt beim Eintritt das neutrale Element.
+    Loop {
+        var: VarId,
+        exec: Exec,
+        carries: Vec<AccId>,
+        body: Vec<Stmt>,
+    },
+    /// Abgeleitete Variable. `body` laeuft nur fuer 0 <= ix < Bereich von `var`; damit ist auch der
+    /// Rest nicht teilbarer Splits ausgedrueckt.
+    Let {
+        var: VarId,
+        ix: Ix,
+        body: Vec<Stmt>,
+    },
+    Def(ValId),
+    Store {
+        mem: MemId,
+        at: Ix,
+        val: ValId,
+    },
+    Accumulate {
+        acc: AccId,
+        val: ValId,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+pub struct Kernel {
+    pub mems: Vec<Mem>,
+    /// Bereich je Variable: Werte 0..n.
+    pub vars: Vec<i64>,
+    pub accs: Vec<Acc>,
+    pub vals: Vec<(Val, DType)>,
+    pub body: Vec<Stmt>,
+}
+
+impl Ranges for Kernel {
+    fn var(&self, v: VarId) -> Interval {
+        let n = self.vars.get(v.index()).copied().unwrap_or(1);
+        Interval {
+            min: 0,
+            max: i128::from(n) - 1,
+        }
+    }
+
+    fn data(&self, v: ValId) -> Interval {
+        let (min, max) = match self.vals.get(v.index()) {
+            Some((_, DType::I32)) => (i32::MIN.into(), i32::MAX.into()),
+            _ => (i64::MIN.into(), i64::MAX.into()),
+        };
+        Interval { min, max }
+    }
+}
+
+/// Aufteilung auf Threadgruppen und Threads je Gruppe.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Grid {
+    pub groups: [u64; 3],
+    pub threads: [u64; 3],
+}
+
+impl Kernel {
+    pub fn grid(&self) -> Grid {
+        fn walk(k: &Kernel, body: &[Stmt], g: &mut Grid) {
+            for s in body {
+                match s {
+                    Stmt::Loop {
+                        var, exec, body, ..
+                    } => {
+                        let n = k.vars[var.index()].unsigned_abs();
+                        match exec {
+                            Exec::Group(a) => g.groups[usize::from(*a)] = n,
+                            Exec::Thread(a) => g.threads[usize::from(*a)] = n,
+                            Exec::Seq => {}
+                        }
+                        walk(k, body, g);
+                    }
+                    Stmt::Let { body, .. } => walk(k, body, g),
+                    _ => {}
+                }
+            }
+        }
+        let mut g = Grid {
+            groups: [1; 3],
+            threads: [1; 3],
+        };
+        walk(self, &self.body, &mut g);
+        g
+    }
+}
