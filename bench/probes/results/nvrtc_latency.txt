@@ -1,0 +1,9 @@
+NVRTC 13.2 arch=sm_90
+Architekturen: [75, 80, 86, 87, 88, 89, 90, 100, 103, 110, 120, 121]
+relu_sched     standard   median   41.7 ms  min   36.4  max   58.6  cubin 3848 B  log=''
+relu_sched     --minimal  median   28.5 ms  min   27.6  max   41.4  cubin 3848 B  log=''
+softmax_sched  standard   median   71.4 ms  min   66.6  max   81.8  cubin 9976 B  log=''
+softmax_sched  --minimal  median   67.5 ms  min   59.3  max   92.8  cubin 9976 B  log=''
+T x U   : 1000x1:87ms  500x2:78ms  250x4:83ms  200x5:85ms  125x8:78ms  100x10:74ms  50x20:93ms  40x25:106ms
+Durchsatz 1 Prozess(e): 12.0 Varianten/s
+Durchsatz 4 Prozess(e): 30.3 Varianten/s

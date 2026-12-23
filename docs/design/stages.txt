@@ -1,0 +1,126 @@
+== relu(a*b+c): Graph-IR
+  %0 = input 0 : f32[512, 1024]
+  %1 = input 1 : f32[512, 1024]
+  %2 = input 2 : f32[512, 1024]
+  %3 = mul %0, %1 : f32[512, 1024]
+  %4 = add %3, %2 : f32[512, 1024]
+  %5 = const 0.0 : f32[]
+  %6 = reshape %5 : f32[1, 1]
+  %7 = expand %6 : f32[512, 1024]
+  %8 = max %4, %7 : f32[512, 1024]
+  return %8
+== softmax(x): Graph-IR
+  %0 = input 0 : f32[64, 1000]
+  %1 = reduce.max axes=[1] %0 : f32[64]
+  %2 = reshape %1 : f32[64, 1]
+  %3 = expand %2 : f32[64, 1000]
+  %4 = sub %0, %3 : f32[64, 1000]
+  %5 = exp %4 : f32[64, 1000]
+  %6 = reduce.sum axes=[1] %5 : f32[64]
+  %7 = reshape %6 : f32[64, 1]
+  %8 = expand %7 : f32[64, 1000]
+  %9 = div %5, %8 : f32[64, 1000]
+  return %9
+== relu_naive
+  kernel @relu_naive fp(reassoc_sum=false, contract=false) {
+    mem a : Global { writable: false } f32[524288]
+    mem b : Global { writable: false } f32[524288]
+    mem c : Global { writable: false } f32[524288]
+    mem y : Global { writable: true } f32[524288]
+    for i in 0..512 Seq {
+      for j in 0..1024 Seq {
+        v0 = load a[i*1024 + j]
+        v1 = load b[i*1024 + j]
+        v2 = load c[i*1024 + j]
+        v3 = mul v0, v1
+        v4 = add v3, v2
+        v5 = const 0.0
+        v6 = max v4, v5
+        store y[i*1024 + j], v6
+      }
+    }
+  }
+== relu_sched
+  kernel @relu_sched fp(reassoc_sum=false, contract=false) {
+    mem a : Global { writable: false } f32[524288]
+    mem b : Global { writable: false } f32[524288]
+    mem c : Global { writable: false } f32[524288]
+    mem y : Global { writable: true } f32[524288]
+    for g in 0..2048 Group(0) {
+      for t in 0..256 Thread(0) {
+        v0 = load a[g*256 + t]
+        v1 = load b[g*256 + t]
+        v2 = load c[g*256 + t]
+        v3 = mul v0, v1
+        v4 = add v3, v2
+        v5 = const 0.0
+        v6 = max v4, v5
+        store y[g*256 + t], v6
+      }
+    }
+  }
+relu: naive == scheduled == direkt berechnet, bitgleich, 524288 Elemente
+== softmax_naive
+  kernel @softmax_naive fp(reassoc_sum=false, contract=false) {
+    mem x : Global { writable: false } f32[64000]
+    mem y : Global { writable: true } f32[64000]
+    acc m : Max f32
+    acc s : Sum f32
+    for i in 0..64 Seq {
+      for j0 in 0..1000 Seq carries(m) {
+        v0 = load x[i*1000 + j0]
+        m <- Max v0
+      }
+      for j1 in 0..1000 Seq carries(s) {
+        v1 = load x[i*1000 + j1]
+        v2 = acc m
+        v3 = sub v1, v2
+        v4 = exp v3
+        s <- Sum v4
+      }
+      for j2 in 0..1000 Seq {
+        v5 = load x[i*1000 + j2]
+        v6 = acc m
+        v7 = sub v5, v6
+        v8 = exp v7
+        v9 = acc s
+        v10 = div v8, v9
+        store y[i*1000 + j2], v10
+      }
+    }
+  }
+== softmax_sched
+  kernel @softmax_sched fp(reassoc_sum=true, contract=false) {
+    mem x : Global { writable: false } f32[64000]
+    mem y : Global { writable: true } f32[64000]
+    mem e : Local f32[250, 4]
+    acc m : Max f32
+    acc s : Sum f32
+    for g in 0..64 Group(0) {
+      for t0 in 0..250 Thread(0) carries(m) {
+        for u0 in 0..4 Unroll carries(m) {
+          v0 = load x[g*1000 + u0*250 + t0]
+          m <- Max v0
+        }
+      }
+      for t1 in 0..250 Thread(0) carries(s) {
+        for u1 in 0..4 Unroll carries(s) {
+          v1 = load x[g*1000 + u1*250 + t1]
+          v2 = acc m
+          v3 = sub v1, v2
+          v4 = exp v3
+          store e[t1, u1], v4
+          s <- Sum v4
+        }
+      }
+      for t2 in 0..250 Thread(0) {
+        for u2 in 0..4 Unroll {
+          v5 = load e[t2, u2]
+          v6 = acc s
+          v7 = div v5, v6
+          store y[g*1000 + u2*250 + t2], v7
+        }
+      }
+    }
+  }
+softmax: max. rel. Fehler naive/scheduled gegen f64 = 1.84e-6

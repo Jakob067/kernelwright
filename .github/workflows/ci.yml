@@ -1,0 +1,16 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt && rustup default 1.100.1
+      - run: python -m venv .venv && .venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.16.0 && .venv/bin/pip install -r tests/requirements.txt
+      - run: ./check.sh 10000

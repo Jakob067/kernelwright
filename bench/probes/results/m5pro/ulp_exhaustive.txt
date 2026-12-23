@@ -1,0 +1,7 @@
+torch 2.16.0 cpu=DEFAULT, alle 2^32 f32-Eingaben
+op    max_ulp  bei            anzahl_2ulp  klassenfehler(inf/nan)
+exp         1  5.960464e-08             0      0
+log         1  1.032757e-42             0      0
+sin         2  1.30049             535096      0
+cos         2  0.0005485415        721149      0
+tanh        1  5.960465e-08             0      0

@@ -1,0 +1,28 @@
+[package]
+name = "kw-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kw"
+path = "src/main.rs"
+
+[lib]
+name = "kw_cli"
+path = "src/lib.rs"
+
+[dependencies]
+kw-codegen = { path = "../kw-codegen" }
+kw-cost = { path = "../kw-cost" }
+kw-interp = { path = "../kw-interp" }
+kw-ir = { path = "../kw-ir" }
+kw-passes = { path = "../kw-passes" }
+kw-search = { path = "../kw-search" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+kw-runtime = { path = "../kw-runtime" }
+
+[lints]
+workspace = true

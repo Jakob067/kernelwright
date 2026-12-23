@@ -1,0 +1,2 @@
+relu: abweichende Elemente (bitweise, NaN==NaN): 0 von 524288
+softmax: NaN-Muster gleich (3000 NaN), max. rel. Fehler gegen f64 = 3.86e-06

@@ -1,0 +1,15 @@
+[package]
+name = "kw-passes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kw-ir = { path = "../kw-ir" }
+
+[dev-dependencies]
+kw-interp = { path = "../kw-interp" }
+
+[lints]
+workspace = true

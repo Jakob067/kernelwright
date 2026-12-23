@@ -1,0 +1,23 @@
+pow  alle_bits {'max_ulp': 1, 'klassenfehler': 0}
+fmod alle_bits {'max_ulp': 0, 'klassenfehler': 614811}
+pow  [0,20]^[-8,8] {'max_ulp': 1, 'klassenfehler': 0}
+fmod [0,20]^[-8,8] {'max_ulp': 0, 'klassenfehler': 0}
+torch.float16   exp        max_ulp=1 klassenfehler=0
+torch.float16   log        max_ulp=1 klassenfehler=0
+torch.float16   sin        max_ulp=1 klassenfehler=0
+torch.float16   cos        max_ulp=1 klassenfehler=0
+torch.float16   tanh       max_ulp=0 klassenfehler=0
+torch.float16   sqrt       max_ulp=0 klassenfehler=0
+torch.float16   reciprocal max_ulp=0 klassenfehler=0
+torch.bfloat16  exp        max_ulp=0 klassenfehler=0
+torch.bfloat16  log        max_ulp=0 klassenfehler=0
+torch.bfloat16  sin        max_ulp=0 klassenfehler=0
+torch.bfloat16  cos        max_ulp=0 klassenfehler=0
+torch.bfloat16  tanh       max_ulp=0 klassenfehler=0
+torch.bfloat16  sqrt       max_ulp=0 klassenfehler=0
+torch.bfloat16  reciprocal max_ulp=0 klassenfehler=0
+n=1: maximum(0,-0)={'+'} maximum(-0,0)={'-'} sum(-0)=+ sum(-0 ueber Achse der Groesse 1)={'+'}
+n=7: maximum(0,-0)={'+'} maximum(-0,0)={'-'} sum(-0)=+ sum(-0 ueber Achse der Groesse 1)={'+'}
+n=8: maximum(0,-0)={'+'} maximum(-0,0)={'-'} sum(-0)=+ sum(-0 ueber Achse der Groesse 1)={'+'}
+n=64: maximum(0,-0)={'+'} maximum(-0,0)={'-'} sum(-0)=+ sum(-0 ueber Achse der Groesse 1)={'+'}
+n=67: maximum(0,-0)={'+'} maximum(-0,0)={'-'} sum(-0)=+ sum(-0 ueber Achse der Groesse 1)={'+'}
