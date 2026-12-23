@@ -40,7 +40,7 @@ NaN muss auf NaN treffen, Inf auf gleiches Inf. Elemente, deren Vergleich/Overfl
 
 **D12 `rem` (fmod) prüft das Orakel in f64.** `torch.fmod` liefert in f32 NaN, sobald |a/b| > f32-Maximum ist (Messung: 246.055 von 2 Mio. zufälligen Bitmustern); über f64 waren alle 2 Mio. exakt. `pow`: 2 ULP wie exp/log, gemessen maximal 1 (`ulp2.txt`).
 
-**D13 Zielrechner ist der Mac des Owners, alles lokal, kein Push (Owner).** Damit Backend Metal, sofern Apple Silicon; das ist noch zu prüfen. Preis: Inductor auf MPS ist laut eigenem Quelltext ein Prototyp (`docs/design/00-ir.md`), ein Sieg dort trägt das Endziel nur eingeschränkt. Alle ULP-Messungen stammen von x86/AVX-512 und sind auf dem Mac zu wiederholen.
+**D13 Zielrechner ist der Mac des Owners, alles lokal, kein Push (Owner).** Damit Backend Metal, sofern Apple Silicon; das ist noch zu prüfen. Preis: Inductor auf MPS ist laut eigenem Quelltext ein Prototyp (`docs/design/00-ir.md`), ein Sieg dort trägt das Endziel nur eingeschränkt. Alle ULP-Messungen stammen von x86/AVX-512 und sind auf dem Mac zu wiederholen. Nachtrag 2026-12-23: Der Owner hat Push und Merge des Stands A bis F freigegeben, das Repo ist öffentlich. Jeder weitere Push braucht wieder eine Freigabe.
 
 **D14 Umfang der Graph-IR in Etappe A.** `Dense` aus dem Entwurf entfällt: Gewichte kommen über torch.compile als Eingaben, ein zweiter Weg hätte keinen Nutzer. Div/Rem/Pow nur auf Gleitkomma, weil torch Integer-Division durch 0 als Fehler behandelt. Float -> Integer außerhalb des Zielbereichs und für NaN ist unspezifiziert (torch-CPU: plattformabhängig).
 
