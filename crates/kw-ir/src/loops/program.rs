@@ -1,13 +1,16 @@
 use super::{Kernel, KernelError, verify_kernel};
-use crate::types::{DType, Ty};
+use crate::types::{DType, Scalar, Ty};
 use std::fmt;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Slot {
     Input(usize),
     Output(usize),
-    /// Zwischenergebnis, gehoert der Runtime.
-    Temp,
+    /// Zwischenergebnis ab Byte `offset` im gemeinsamen Block der Runtime. Puffer duerfen sich
+    /// ueberlappen, wenn ihre Lebensdauern es nicht tun.
+    Temp {
+        offset: u64,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -16,6 +19,15 @@ pub struct Buffer {
     /// Elemente
     pub len: i64,
     pub slot: Slot,
+    /// Nur Temp: Inhalt vor dem ersten Lauf. Kernel duerfen dann einen Teil auslassen, er behaelt
+    /// diesen Wert ueber alle Laeufe; der Speicher gehoert deshalb diesem Puffer allein.
+    pub fill: Option<Scalar>,
+}
+
+impl Buffer {
+    pub fn bytes(&self) -> u64 {
+        self.len.unsigned_abs() * self.dtype.size_bytes() as u64
+    }
 }
 
 /// Ein Kernelstart; `args[i]` ist der Puffer fuer Parameter i.
@@ -33,6 +45,17 @@ pub struct Program {
     pub buffers: Vec<Buffer>,
     pub kernels: Vec<Kernel>,
     pub launches: Vec<Launch>,
+}
+
+impl Program {
+    /// Groesse des Blocks fuer alle Zwischenergebnisse in Byte.
+    pub fn temp_bytes(&self) -> u64 {
+        let end = |b: &Buffer| match b.slot {
+            Slot::Temp { offset } => Some(offset + b.bytes()),
+            Slot::Input(_) | Slot::Output(_) => None,
+        };
+        self.buffers.iter().filter_map(end).max().unwrap_or(0)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -62,6 +85,15 @@ pub enum ProgramError {
     NeverWritten {
         buffer: usize,
     },
+    /// Zwei Zwischenergebnisse leben gleichzeitig im selben Speicher.
+    Overlap {
+        a: usize,
+        b: usize,
+    },
+    /// Vorbelegung bei Ein- oder Ausgabe oder mit falschem Datentyp.
+    Fill {
+        buffer: usize,
+    },
 }
 
 impl fmt::Display for ProgramError {
@@ -83,6 +115,8 @@ impl fmt::Display for ProgramError {
             }
             Self::Slot(s) => write!(f, "{s:?} passt nicht zu genau einem Puffer"),
             Self::NeverWritten { buffer } => write!(f, "Puffer {buffer} wird nie geschrieben"),
+            Self::Overlap { a, b } => write!(f, "Puffer {a} und {b} ueberschreiben sich"),
+            Self::Fill { buffer } => write!(f, "Puffer {buffer}: Vorbelegung unzulaessig"),
         }
     }
 }
@@ -142,8 +176,56 @@ pub fn verify_program(p: &Program) -> Result<(), ProgramError> {
             }
         }
     }
-    match (0..written.len()).find(|&b| !written[b] && p.buffers[b].len > 0) {
-        Some(buffer) => Err(ProgramError::NeverWritten { buffer }),
-        None => Ok(()),
+    if let Some(buffer) = (0..written.len()).find(|&b| !written[b] && p.buffers[b].len > 0) {
+        return Err(ProgramError::NeverWritten { buffer });
     }
+    verify_memory(p)
+}
+
+/// Spielt die Starts durch und merkt sich, wem jedes Stueck des Blocks zuletzt gehoerte. Jeder Leser
+/// muss seinen Puffer noch ganz vorfinden, und kein Start schreibt in etwas, das er liest.
+fn verify_memory(p: &Program) -> Result<(), ProgramError> {
+    let range = |b: usize| match p.buffers[b].slot {
+        Slot::Temp { offset } => Some(offset..offset + p.buffers[b].bytes()),
+        Slot::Input(_) | Slot::Output(_) => None,
+    };
+    let overlap = |a: usize, b: usize| match (range(a), range(b)) {
+        (Some(x), Some(y)) => x.start < y.end && y.start < x.end,
+        _ => false,
+    };
+    let kept: Vec<usize> = (0..p.buffers.len())
+        .filter(|&b| p.buffers[b].fill.is_some())
+        .collect();
+    for &a in &kept {
+        let ok = p.buffers[a].fill.map(Scalar::dtype) == Some(p.buffers[a].dtype);
+        if !ok || range(a).is_none() {
+            return Err(ProgramError::Fill { buffer: a });
+        }
+        if let Some(b) = (0..p.buffers.len()).find(|&b| b != a && overlap(a, b)) {
+            return Err(ProgramError::Overlap { a, b });
+        }
+    }
+    let mut intact = vec![true; p.buffers.len()];
+    for l in &p.launches {
+        let params = || p.kernels[l.kernel].mems.iter().zip(&l.args);
+        let written = || params().filter(|(m, _)| m.writable).map(|(_, &b)| b);
+        for (_, &a) in params().filter(|(m, _)| !m.writable) {
+            if !intact[a] {
+                let b = (0..p.buffers.len()).find(|&b| b != a && overlap(a, b));
+                return Err(ProgramError::Overlap {
+                    a,
+                    b: b.unwrap_or(a),
+                });
+            }
+            if let Some(b) = written().find(|&b| overlap(a, b)) {
+                return Err(ProgramError::Overlap { a, b });
+            }
+        }
+        for b in written() {
+            for (a, ok) in intact.iter_mut().enumerate() {
+                *ok = a == b || *ok && !overlap(a, b);
+            }
+        }
+    }
+    Ok(())
 }

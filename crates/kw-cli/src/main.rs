@@ -26,7 +26,7 @@ kw kernels SEED|DATEI                  abgesenkte Kernel und ihren Metal-Quellte
 Optionen:
   --against torch|loops|metal          Gegenseite: PyTorch auf der CPU (Standard), die abgesenkte
                                        Schleifen-IR im Interpreter oder die GPU
-  --skip PASS,...                      Passes weglassen: parallelize, tiles, fuse oder all
+  --skip PASS,...                      Passes weglassen: parallelize, tiles, fuse, reuse oder all
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
 /// Hoechstanteil unentscheidbarer Elemente je Lauf (DECISIONS.md, D8).
@@ -107,6 +107,7 @@ fn command(args: &[String]) -> Result<bool, String> {
             for (i, b) in p.buffers.iter().enumerate() {
                 println!("Puffer {i}: {}[{}] {:?}", b.dtype, b.len, b.slot);
             }
+            println!("Zwischenspeicher: {} Byte", p.temp_bytes());
             for l in &p.launches {
                 println!("Kernel {} auf {:?}", l.kernel, l.args);
             }

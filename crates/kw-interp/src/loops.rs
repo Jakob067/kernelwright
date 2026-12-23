@@ -49,7 +49,7 @@ pub fn run_program(p: &Program, inputs: &[Tensor]) -> Res<Vec<Tensor>> {
                 });
             }
             Slot::Input(i) => inputs[i].data().iter().map(|&s| Some(s)).collect(),
-            Slot::Output(_) | Slot::Temp => vec![None; b.len as usize],
+            Slot::Output(_) | Slot::Temp { .. } => vec![None; b.len as usize],
         });
     }
     for l in &p.launches {
@@ -65,7 +65,10 @@ pub fn run_program(p: &Program, inputs: &[Tensor]) -> Res<Vec<Tensor>> {
             read: vec![Scalar::Bool(false); k.accs.len()],
         };
         m.body(&k.body)?;
-        for (mem, &b) in m.mems.into_iter().zip(&l.args) {
+        for (mut mem, &b) in m.mems.into_iter().zip(&l.args) {
+            if let Some(fill) = p.buffers[b].fill {
+                mem.iter_mut().for_each(|x| *x = x.or(Some(fill)));
+            }
             if let Some(at) = mem.iter().position(Option::is_none) {
                 return Err(InterpError::Memory(MemoryError::NeverWritten {
                     buffer: b,
@@ -73,6 +76,7 @@ pub fn run_program(p: &Program, inputs: &[Tensor]) -> Res<Vec<Tensor>> {
                 }));
             }
             buffers[b] = mem;
+            overwrite(p, b, &mut buffers);
         }
     }
     let output = |(i, ty): (usize, &kw_ir::Ty)| {
@@ -81,6 +85,26 @@ pub fn run_program(p: &Program, inputs: &[Tensor]) -> Res<Vec<Tensor>> {
         Ok(Tensor::new(ty.clone(), data.unwrap_or_default())?)
     };
     p.outputs.iter().enumerate().map(output).collect()
+}
+
+/// Loescht alles, was im Speicherplan auf demselben Platz lag wie der eben geschriebene Puffer `b`.
+fn overwrite(p: &Program, b: usize, buffers: &mut [Vec<Option<Scalar>>]) {
+    let Slot::Temp { offset: from } = p.buffers[b].slot else {
+        return;
+    };
+    let to = from + p.buffers[b].bytes();
+    for (a, other) in p.buffers.iter().enumerate().filter(|(a, _)| *a != b) {
+        let Slot::Temp { offset } = other.slot else {
+            continue;
+        };
+        let size = other.dtype.size_bytes() as u64;
+        for (i, x) in buffers[a].iter_mut().enumerate() {
+            let at = offset + i as u64 * size;
+            if at < to && from < at + size {
+                *x = None;
+            }
+        }
+    }
 }
 
 struct Machine<'a> {

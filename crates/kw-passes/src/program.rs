@@ -2,6 +2,7 @@
 
 use crate::decompose::{Decomposed, decompose};
 use crate::fuse::fuse;
+use crate::memory::plan;
 use crate::region::{Region, Root};
 use crate::schedule::Schedule;
 use kw_ir::loops::{
@@ -67,6 +68,8 @@ pub struct Options {
     pub tiles: bool,
     /// Ohne: jeder Rechenknoten bekommt seinen eigenen Kernel und Puffer.
     pub fuse: bool,
+    /// Ohne: jedes Zwischenergebnis hat eigenen Speicher.
+    pub reuse: bool,
 }
 
 impl Default for Options {
@@ -75,6 +78,7 @@ impl Default for Options {
             parallelize: true,
             tiles: true,
             fuse: true,
+            reuse: true,
         }
     }
 }
@@ -85,6 +89,7 @@ impl Options {
         parallelize: false,
         tiles: false,
         fuse: false,
+        reuse: false,
     };
 
     /// Schalter zu einem Namen, fuer `--skip` und `skip=`.
@@ -93,6 +98,7 @@ impl Options {
             "parallelize" => Some(&mut self.parallelize),
             "tiles" => Some(&mut self.tiles),
             "fuse" => Some(&mut self.fuse),
+            "reuse" => Some(&mut self.reuse),
             _ => None,
         }
     }
@@ -194,6 +200,7 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
     }
     launches.reverse();
     l.p.launches = launches;
+    plan(&mut l.p, options.reuse);
     if cfg!(debug_assertions) {
         verify_program(&l.p).map_err(LowerError::Program)?;
     }
@@ -215,6 +222,7 @@ impl Lowering<'_> {
             dtype: ty.dtype,
             len: ty.shape.numel() as i64,
             slot,
+            fill: None,
         });
         self.p.buffers.len() - 1
     }
@@ -233,7 +241,7 @@ impl Lowering<'_> {
             let b = match self.buffers.get(&s) {
                 Some(&b) => b,
                 None => {
-                    let b = self.buffer(s, Slot::Temp);
+                    let b = self.buffer(s, Slot::Temp { offset: 0 });
                     self.buffers.insert(s, b);
                     b
                 }

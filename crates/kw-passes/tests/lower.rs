@@ -3,7 +3,9 @@
 #![allow(clippy::unwrap_used)]
 
 use kw_interp::{Platform, Tensor, bounds, eval, run_program};
-use kw_ir::loops::{Exec, Kernel, Program, Slot, Stmt, verify_kernel};
+use kw_ir::loops::{
+    Exec, Kernel, Program, ProgramError, Slot, Stmt, verify_kernel, verify_program,
+};
 use kw_ir::{DType, Graph, Scalar, Ty, parse, verify};
 use kw_passes::{LowerError, Options, lower};
 
@@ -389,8 +391,78 @@ fn outputs_survive_fusion() {
     );
     let p = lower(&g, Options::default()).unwrap();
     assert_eq!(
-        slots(&p).iter().filter(|s| matches!(s, Slot::Temp)).count(),
+        slots(&p)
+            .iter()
+            .filter(|s| matches!(s, Slot::Temp { .. }))
+            .count(),
         0
     );
     agrees(&g, &[floats(&[7], |i| i as f32 * 0.3)]);
+}
+
+/// Kette aus Matmuls: jedes Zwischenergebnis lebt nur bis zum naechsten Start, zwei Plaetze reichen.
+fn chain(n: usize) -> Graph {
+    let mut text = "%0 = input 0 : f32[8, 8]\n".to_owned();
+    for i in 1..=n {
+        text += &format!("%{i} = matmul %{}, %0 : f32[8, 8]\n", i - 1);
+    }
+    graph(&(text + &format!("return %{n}")))
+}
+
+#[test]
+fn temporaries_with_disjoint_lifetimes_share_memory() {
+    let bytes = |skip: &[&str]| {
+        let options = Options::without(skip.iter().copied()).unwrap();
+        lower(&chain(9), options).unwrap().temp_bytes()
+    };
+    let apart = bytes(&["fuse", "reuse"]);
+    assert_eq!((apart, bytes(&["fuse"])), (8 * 256, 2 * 256));
+    agrees(&chain(5), &[floats(&[8, 8], |i| (i as f32).sin() * 0.3)]);
+}
+
+/// Der Verifier rechnet die Lebensdauern selbst nach.
+#[test]
+fn overlapping_live_buffers_are_rejected() {
+    let good = lower(&chain(5), Options::without(["fuse"]).unwrap()).unwrap();
+    verify_program(&good).unwrap();
+    let temps: Vec<usize> = (0..good.buffers.len())
+        .filter(|&b| matches!(good.buffers[b].slot, Slot::Temp { .. }))
+        .collect();
+    let mut found = 0;
+    for &a in &temps {
+        for &b in temps.iter().filter(|&&b| b != a) {
+            let mut bad = good.clone();
+            bad.buffers[a].slot = bad.buffers[b].slot;
+            let error = verify_program(&bad).is_err();
+            assert_eq!(error, lifetimes_collide(&bad), "{a} auf {b}");
+            found += usize::from(error);
+        }
+    }
+    assert!(found > 0);
+    let mut bad = good.clone();
+    bad.buffers[temps[0]].fill = Some(Scalar::f32(0.0));
+    assert!(matches!(
+        verify_program(&bad),
+        Err(ProgramError::Overlap { .. })
+    ));
+}
+
+/// Unabhaengige Rechnung: leben zwei Puffer mit gemeinsamem Speicher gleichzeitig?
+fn lifetimes_collide(p: &Program) -> bool {
+    let life = |b: usize| {
+        let mut uses = (0..p.launches.len()).filter(|&i| p.launches[i].args.contains(&b));
+        let from = uses.next().unwrap();
+        (from, uses.next_back().unwrap_or(from))
+    };
+    let place = |b: usize| match p.buffers[b].slot {
+        Slot::Temp { offset } => Some((offset, offset + p.buffers[b].bytes())),
+        _ => None,
+    };
+    let meet = |a: (usize, usize), b: (usize, usize)| a.0 <= b.1 && b.0 <= a.1;
+    (0..p.buffers.len()).any(|a| {
+        (0..a).any(|b| match (place(a), place(b)) {
+            (Some(x), Some(y)) => x.0 < y.1 && y.0 < x.1 && meet(life(a), life(b)),
+            _ => false,
+        })
+    })
 }

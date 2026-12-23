@@ -6,7 +6,8 @@ use std::sync::Arc;
 pub struct Executable<B: Backend> {
     program: Program,
     pipelines: Vec<(Arc<B::Pipeline>, Grid)>,
-    /// Je Puffer des Programms; `None` bei Ein- und Ausgaben, die der Aufrufer stellt.
+    /// Je Puffer des Programms ein Ausschnitt desselben Blocks; `None` bei Ein- und Ausgaben, die
+    /// der Aufrufer stellt.
     temps: Vec<Option<B::Buffer>>,
 }
 
@@ -17,11 +18,18 @@ impl<B: Backend> Executable<B> {
         let pipelines = backend.compile(&program.kernels)?;
         let grids = program.kernels.iter().map(|k| k.grid());
         let pipelines = pipelines.into_iter().zip(grids).collect();
-        let temps = program.buffers.iter().map(|b| match b.slot {
-            Slot::Temp => backend
-                .alloc(b.len as usize * b.dtype.size_bytes())
-                .map(Some),
-            Slot::Input(_) | Slot::Output(_) => Ok(None),
+        let block = backend.alloc(program.temp_bytes() as usize)?;
+        let temps = program.buffers.iter().map(|b| {
+            let Slot::Temp { offset } = b.slot else {
+                return Ok::<_, RuntimeError>(None);
+            };
+            let mut view = backend.view(&block, offset as usize, b.bytes() as usize)?;
+            if let Some(fill) = b.fill {
+                let mut one = Vec::new();
+                fill.write_le(&mut one);
+                backend.upload(&mut view, &one.repeat(b.len as usize))?;
+            }
+            Ok(Some(view))
         });
         Ok(Self {
             temps: temps.collect::<Result<_, _>>()?,
@@ -53,8 +61,8 @@ impl<B: Backend> Executable<B> {
             let to = match (b.slot, &self.temps[buffer]) {
                 (Slot::Input(i), _) => &inputs[i],
                 (Slot::Output(i), _) => &outputs[i],
-                (Slot::Temp, Some(t)) => t,
-                (Slot::Temp, None) => return Err(RuntimeError::OutOfMemory { bytes: 0 }),
+                (Slot::Temp { .. }, Some(t)) => t,
+                (Slot::Temp { .. }, None) => return Err(RuntimeError::OutOfMemory { bytes: 0 }),
             };
             let (needs, has) = (b.len as usize * b.dtype.size_bytes(), B::size(to));
             if has < needs {

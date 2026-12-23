@@ -24,6 +24,13 @@ pub trait Backend {
     /// Neuer Puffer mit undefiniertem Inhalt.
     fn alloc(&self, bytes: usize) -> Result<Self::Buffer, RuntimeError>;
     fn size(buffer: &Self::Buffer) -> usize;
+    /// `bytes` ab `offset` in demselben Speicher.
+    fn view(
+        &self,
+        of: &Self::Buffer,
+        offset: usize,
+        bytes: usize,
+    ) -> Result<Self::Buffer, RuntimeError>;
     /// Schreibt `data` an den Anfang des Puffers.
     fn upload(&self, to: &mut Self::Buffer, data: &[u8]) -> Result<(), RuntimeError>;
     fn download(&self, from: &Self::Buffer) -> Vec<u8>;

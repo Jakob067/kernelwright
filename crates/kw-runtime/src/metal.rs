@@ -231,6 +231,22 @@ impl Backend for Metal {
         buffer.bytes
     }
 
+    fn view(&self, of: &Buffer, offset: usize, bytes: usize) -> Result<Buffer, RuntimeError> {
+        let (needs, has) = (offset + bytes, of.bytes);
+        if needs > has {
+            return Err(RuntimeError::BufferTooSmall {
+                buffer: 0,
+                needs,
+                has,
+            });
+        }
+        Ok(Buffer {
+            raw: of.raw.clone(),
+            offset: of.offset + offset,
+            bytes,
+        })
+    }
+
     fn upload(&self, to: &mut Buffer, data: &[u8]) -> Result<(), RuntimeError> {
         if data.len() > to.bytes {
             return Err(RuntimeError::BufferTooSmall {

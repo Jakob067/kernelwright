@@ -18,6 +18,7 @@ fn copy_from(from: i64) -> Program {
         dtype: DType::I32,
         len: 4,
         slot,
+        fill: None,
     };
     Program {
         inputs: vec![ty()],
