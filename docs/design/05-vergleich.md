@@ -19,6 +19,8 @@ Rechnen ganze Modelle mit festen Shapes schneller als mit dem schnellsten Modus 
 | Kernel | unsere Kernel einzeln, daneben die Schritte von Inductor mit gleich viel Arbeit |
 
 - Eine Probe ist eine Folge von Aufrufen von rund 30 ms zwischen zwei `torch.mps.synchronize()`, dazu getrennt die Latenz einzelner Aufrufe.
+- Wechselt während eines Prozesses der Strom vom Netzteil auf den Akku, wird er verworfen, gezählt und neu gemessen. Das Ergebnis spielt dabei keine Rolle; er bleibt in den Rohdaten.
+- Kernelzeiten sind auf beiden Seiten Ende minus Start eines Befehlspuffers auf der GPU, ohne CPU. Inductor wird dafür in seinem schnellsten Modus zerlegt.
 - Drei Prozesse kompilieren zugleich, gemessen wird immer nur in einem.
 - Je Runde ein Verhältnis zum Gegner, damit sich kürzt, was den ganzen Rechner bremst. Das Intervall zieht erst Prozesse, dann Proben.
 
@@ -28,6 +30,7 @@ Rechnen ganze Modelle mit festen Shapes schneller als mit dem schnellsten Modus 
 | Ein System rechnet still etwas anderes | Ausgaben aller Systeme vor jeder Zeit gegen f64 auf der CPU, höchstens doppelter Fehler von Eager |
 | Dynamo fällt nach acht Varianten still auf Eager zurück | Grenze erhöht, Überschreiten ist ein Fehler, Neukompilieren während der Messung auch |
 | Ein Ergebnis wird wiederverwendet statt gerechnet | wechselnde Eingaben |
+| Zeitlich getrennte Befehlspuffer überlappen auf der GPU | ein Schritt zählt nur, wenn er ganz in einem Puffer lief |
 | Wärme oder Takt | zufällige Reihenfolge, feste Matmul als Taktprobe in jeder Runde |
 
 Temperatur und Takt selbst sind ohne Administratorrechte nicht lesbar. Protokolliert sind Stromversorgung, Energiemodus, Wärmewarnungen und die Taktprobe.

@@ -7,11 +7,11 @@ aufgabe
 %2 = pad lo=[0, 3, 3, 0] hi=[0, 3, 3, 0] value=0.0 %1 : f32[1, 230, 230, 3]
 return %2
 fund threads 512; block 1:1,2:224,3:3
-4.3950e-6 threads 512; block 1:1,2:224,3:3
-4.8075e-6 threads 512; block 1:1,2:224,3:3; block 1:2,2:112,3:3
-5.0182e-6
-5.6015e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3
-8.5125e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:8,2:85,3:1
+1.1035e-5 threads 512; block 1:1,2:224,3:3
+1.2114e-5 threads 512; block 1:1,2:224,3:3; block 1:2,2:112,3:3
+1.2633e-5
+1.4314e-5 block 1:2,2:85,3:3; block 1:4,2:85,3:3
+2.1400e-5 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:8,2:85,3:1
 
 aufgabe
 %0 = input 0 : f32[1, 230, 230, 3]
@@ -20,12 +20,12 @@ aufgabe
 %3 = permute perm=[0, 3, 1, 2] %2 : f32[64, 3, 7, 7]
 %4 = conv2d stride=[2, 2] dilation=[1, 1] groups=1 %1, %3 : f32[1, 64, 112, 112]
 return %4
-fund kachel 16x16; gruppe 1x2; gruppe 1x4
-1.0900e-4 kachel 16x16; gruppe 1x2; gruppe 1x4
-1.1008e-4 kachel 16x16; gruppe 1x2
-1.1247e-4 kachel 16x16; gruppe 1x2; gruppe 1x4; kachel 16x8
-1.1417e-4 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1
-1.3338e-4
+fund kachel 16x16; gruppe 1x2
+2.7078e-4 kachel 16x16; gruppe 1x2
+2.7806e-4 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1
+2.8310e-4 kachel 16x16; gruppe 1x2; gruppe 1x4
+2.8927e-4 kachel 16x16; gruppe 1x2; gruppe 1x4; kachel 16x8
+3.2875e-4
 
 aufgabe
 %0 = input 0 : f32[1, 64, 112, 112]
@@ -49,11 +49,11 @@ aufgabe
 %18 = reduce.max axes=[3, 5] %17 : f32[1, 64, 56, 56]
 return %18
 fund
-9.7417e-6
-1.0863e-5 block 1:1,2:8,3:56; ausrollen 16; block 1:2,2:8,3:56; block 1:2,3:56,2:8
-1.0961e-5 block 1:1,2:8,3:56; ausrollen 4; block 1:2,2:8,3:56; block 1:2,3:56,2:8
-1.2966e-5 block 1:1,2:8,3:56; ausrollen 16; block 1:2,2:8,3:56; block 1:2,3:56,2:8; block 1:1,3:56,2:16
-1.3063e-5 block 1:1,2:8,3:56; ausrollen 4; block 1:2,2:8,3:56; block 1:2,3:56,2:8; block 1:1,3:56,2:16
+8.0684e-6
+8.8914e-6 block 1:1,2:8,3:56; ausrollen 16; block 1:2,2:8,3:56; block 1:2,3:56,2:8
+8.9592e-6 block 1:1,2:8,3:56; ausrollen 4; block 1:2,2:8,3:56; block 1:2,3:56,2:8
+1.0581e-5 block 1:1,2:8,3:56; ausrollen 16; block 1:2,2:8,3:56; block 1:2,3:56,2:8; block 1:1,3:56,2:16
+1.0703e-5 block 1:1,2:8,3:56; ausrollen 4; block 1:2,2:8,3:56; block 1:2,3:56,2:8; block 1:1,3:56,2:16
 
 aufgabe
 # Rand steht schon
@@ -98,12 +98,12 @@ aufgabe
 %38 = permute perm=[0, 2, 3, 1] %37 : f32[1, 56, 56, 64]
 %39 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %38 : f32[1, 58, 58, 64]
 return %39
-fund kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-1.4038e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-1.4049e-5 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8
-1.4264e-5
-1.4500e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 8x16
-1.7888e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1
+fund kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8
+1.0591e-5 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8
+1.0606e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+1.0719e-5
+1.0855e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 8x16
+1.3411e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1
 
 aufgabe
 %0 = input 0 : f32[64]
@@ -138,11 +138,11 @@ aufgabe
 %29 = max %28, %8 : f32[1, 64, 56, 56]
 return %29
 fund kachel 8x16; gruppe 1x2
-6.7603e-5 kachel 8x16; gruppe 1x2
-6.8486e-5 kachel 8x16
-7.0097e-5 kachel 8x32
-7.0292e-5 kachel 8x32; gruppe 1x2
-8.8000e-5
+5.4370e-5 kachel 8x16; gruppe 1x2
+5.6232e-5 kachel 8x16
+5.6639e-5 kachel 8x32; gruppe 1x2
+5.7104e-5 kachel 8x32
+7.2167e-5
 
 aufgabe
 %0 = input 0 : f32[256, 64, 1, 1]
@@ -154,11 +154,11 @@ aufgabe
 %6 = matmul %3, %5 : f32[3136, 256]
 return %6
 fund kachel 32x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16; gruppe 1x32
-2.8434e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16; gruppe 1x32
-2.8615e-5 kachel 32x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8; gruppe 2x16
-2.9993e-5 kachel 32x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 8x2
-3.0570e-5 kachel 32x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-3.2146e-5
+2.5571e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16; gruppe 1x32
+2.5905e-5 kachel 32x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8; gruppe 2x16
+2.7266e-5 kachel 32x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+2.7281e-5 kachel 32x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 8x2
+2.9196e-5
 
 aufgabe
 %0 = input 0 : f32[256, 64, 1, 1]
@@ -200,11 +200,11 @@ aufgabe
 %36 = max %34, %35 : f32[1, 256, 56, 56]
 return %36
 fund kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4; kachel 16x8
-3.0472e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4; kachel 16x8
-3.0643e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8
-3.0829e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 8x4
-3.1445e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 16x2
-3.3458e-5
+2.5731e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4; kachel 16x8
+2.5928e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 8x4
+2.6080e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8
+2.6739e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 16x2
+2.8683e-5
 
 aufgabe
 # Rand steht schon
@@ -250,11 +250,11 @@ aufgabe
 %39 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %38 : f32[1, 58, 58, 64]
 return %39
 fund
-2.7625e-5
-2.8427e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1
-2.8445e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-2.8501e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
-3.3479e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; gruppe 16x2
+2.3427e-5
+2.4092e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+2.4103e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
+2.4135e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1
+2.8396e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; gruppe 16x2
 
 aufgabe
 %0 = input 0 : f32[256, 64, 1, 1]
@@ -286,11 +286,11 @@ aufgabe
 %26 = max %25, %3 : f32[1, 256, 56, 56]
 return %26
 fund kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 8x4
-2.9571e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 8x4
-2.9654e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8
-2.9952e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 16x2
-3.1173e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 8x16
-3.5757e-5
+2.5026e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 8x4
+2.5141e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8
+2.5745e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 16x2
+2.6437e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 8x16
+3.0458e-5
 
 aufgabe
 # Rand steht schon
@@ -324,11 +324,11 @@ aufgabe
 %27 = permute perm=[0, 2, 3, 1] %26 : f32[1, 56, 56, 256]
 return %27
 fund kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8
-3.6705e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8
-3.7458e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 16x2
-3.8018e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 8x4
-3.8859e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 8x16
-4.5350e-5
+2.8518e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8
+2.9351e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 16x2
+2.9812e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8; gruppe 8x4
+2.9837e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 8x16
+3.5475e-5
 
 aufgabe
 # Rand steht schon
@@ -358,11 +358,11 @@ aufgabe
 %23 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %22 : f32[1, 58, 58, 128]
 return %23
 fund kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; kachel 16x16
-4.7258e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; kachel 16x16
-4.7275e-5 kachel 32x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-4.7696e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-4.9875e-5
-6.1094e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+3.9941e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; kachel 16x16
+4.0200e-5 kachel 32x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+4.0603e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+4.2028e-5
+5.1990e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
 
 aufgabe
 %0 = const 0.0 : f32[]
@@ -386,11 +386,11 @@ aufgabe
 %18 = max %16, %17 : f32[1, 128, 28, 28]
 return %18
 fund kachel 16x8; gruppe 1x2; gruppe 1x4
-7.4442e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-7.5694e-5
-7.9800e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-8.1125e-5 kachel 16x8; gruppe 1x2
-9.6445e-5 kachel 16x8; gruppe 2x1
+5.3687e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+5.4062e-5
+5.6766e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+5.8232e-5 kachel 16x8; gruppe 1x2
+6.9535e-5 kachel 16x8; gruppe 2x1
 
 aufgabe
 %0 = input 0 : f32[512, 128, 1, 1]
@@ -402,11 +402,11 @@ aufgabe
 %6 = matmul %3, %5 : f32[784, 512]
 return %6
 fund kachel 16x16; gruppe 1x2; gruppe 1x4; gruppe 2x4
-2.5213e-5 kachel 16x16; gruppe 1x2; gruppe 1x4; gruppe 2x4
-2.5344e-5 kachel 16x16; gruppe 1x2; gruppe 1x4; gruppe 1x8
-2.7027e-5 kachel 16x16; gruppe 1x2; gruppe 1x4; gruppe 1x8; kachel 32x8
-2.9246e-5 kachel 32x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-3.1250e-5
+1.7358e-5 kachel 16x16; gruppe 1x2; gruppe 1x4; gruppe 2x4
+1.7424e-5 kachel 16x16; gruppe 1x2; gruppe 1x4; gruppe 1x8
+1.8406e-5 kachel 16x16; gruppe 1x2; gruppe 1x4; gruppe 1x8; kachel 32x8
+2.0330e-5 kachel 32x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+2.1500e-5
 
 aufgabe
 %0 = input 0 : f32[512, 256, 1, 1]
@@ -443,11 +443,11 @@ aufgabe
 %31 = max %29, %30 : f32[1, 512, 28, 28]
 return %31
 fund kachel 32x8; gruppe 1x2; kachel 16x8; gruppe 2x2
-5.6897e-5 kachel 32x8; gruppe 1x2; kachel 16x8; gruppe 2x2
-5.7665e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-5.8363e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
-5.8595e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; kachel 16x8
-6.4677e-5
+3.8146e-5 kachel 32x8; gruppe 1x2; kachel 16x8; gruppe 2x2
+3.8512e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+3.8850e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
+3.9298e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; kachel 16x8
+4.3658e-5
 
 aufgabe
 # Rand steht schon
@@ -478,11 +478,11 @@ aufgabe
 %24 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %23 : f32[1, 30, 30, 128]
 return %24
 fund
-2.6625e-5
-2.7418e-5 gruppe 2x1; kachel 8x16; gruppe 4x1
-2.7432e-5 gruppe 2x1; kachel 8x16; gruppe 4x1; gruppe 4x2
-3.0429e-5 gruppe 2x1; kachel 16x8; gruppe 4x1; gruppe 8x1; gruppe 8x2
-3.7201e-5 gruppe 2x1; kachel 16x8; gruppe 4x1; gruppe 8x1
+1.7852e-5
+1.8466e-5 gruppe 2x1; kachel 8x16; gruppe 4x1; gruppe 4x2
+1.8563e-5 gruppe 2x1; kachel 8x16; gruppe 4x1
+2.0462e-5 gruppe 2x1; kachel 16x8; gruppe 4x1; gruppe 8x1; gruppe 8x2
+2.5224e-5 gruppe 2x1; kachel 16x8; gruppe 4x1; gruppe 8x1
 
 aufgabe
 %0 = const 0.0 : f32[]
@@ -506,11 +506,11 @@ aufgabe
 %18 = max %17, %2 : f32[1, 128, 28, 28]
 return %18
 fund gruppe 1x2; kachel 32x8
-6.3594e-5 gruppe 1x2; kachel 32x8
-6.5761e-5 gruppe 2x1; gruppe 2x2; kachel 16x8
-6.7889e-5
-6.7931e-5 gruppe 1x2; gruppe 1x4; kachel 16x8
-6.9867e-5 gruppe 2x1
+4.2577e-5 gruppe 1x2; kachel 32x8
+4.3875e-5 gruppe 2x1; gruppe 2x2; kachel 16x8
+4.5358e-5 gruppe 1x2; gruppe 1x4; kachel 16x8
+4.5367e-5
+4.6571e-5 gruppe 2x1
 
 aufgabe
 %0 = input 0 : f32[512, 128, 1, 1]
@@ -542,11 +542,11 @@ aufgabe
 %26 = max %25, %3 : f32[1, 512, 28, 28]
 return %26
 fund kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4
-5.0548e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4
-5.2232e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 8x1; gruppe 8x2
-5.6208e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4; gruppe 4x8
-5.6500e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 8x1; gruppe 8x2; gruppe 8x4
-5.6688e-5
+1.9568e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4
+1.9576e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 8x1; gruppe 8x2
+2.0832e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4; gruppe 4x8
+2.1069e-5
+2.1162e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 8x1; gruppe 8x2; gruppe 8x4
 
 aufgabe
 # Rand steht schon
@@ -580,11 +580,11 @@ aufgabe
 %27 = permute perm=[0, 2, 3, 1] %26 : f32[1, 28, 28, 512]
 return %27
 fund kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4
-4.2510e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4
-4.3251e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 8x1; gruppe 8x2
-4.5858e-5
-4.6360e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4; gruppe 4x8
-4.7021e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 8x1; gruppe 8x2; gruppe 8x4
+2.1269e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4
+2.1735e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 8x1; gruppe 8x2
+2.3120e-5
+2.3141e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 4x2; gruppe 4x4; gruppe 4x8
+2.3370e-5 kachel 32x16; gruppe 2x1; gruppe 4x1; kachel 16x8; gruppe 8x1; gruppe 8x2; gruppe 8x4
 
 aufgabe
 # Rand steht schon
@@ -614,11 +614,11 @@ aufgabe
 %23 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %22 : f32[1, 30, 30, 256]
 return %23
 fund gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 2x4
-6.3522e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 2x4
-6.4975e-5 gruppe 2x1; kachel 16x8; gruppe 2x2
-6.9104e-5
-7.5350e-5 gruppe 2x1; kachel 16x8; gruppe 4x1; gruppe 8x1; gruppe 8x2
-9.4235e-5 gruppe 2x1; kachel 16x8; gruppe 4x1; gruppe 8x1
+3.1542e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 2x4
+3.2257e-5 gruppe 2x1; kachel 16x8; gruppe 2x2
+3.4174e-5
+3.7411e-5 gruppe 2x1; kachel 16x8; gruppe 4x1; gruppe 8x1; gruppe 8x2
+4.5406e-5 gruppe 2x1; kachel 16x8; gruppe 4x1; gruppe 8x1
 
 aufgabe
 %0 = const 0.0 : f32[]
@@ -641,12 +641,12 @@ aufgabe
 %17 = expand %1 : f32[1, 256, 14, 14]
 %18 = max %16, %17 : f32[1, 256, 14, 14]
 return %18
-fund kachel 16x8; gruppe 1x2; gruppe 1x4
-8.4981e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-8.6728e-5 kachel 16x8; gruppe 1x2
-8.8313e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-9.2054e-5 kachel 16x8
-1.0038e-4
+fund kachel 16x8; gruppe 1x2
+5.0193e-5 kachel 16x8; gruppe 1x2
+5.0755e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+5.1280e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+5.4578e-5 kachel 16x8
+5.8031e-5
 
 aufgabe
 %0 = input 0 : f32[1024, 256, 1, 1]
@@ -658,11 +658,11 @@ aufgabe
 %6 = matmul %3, %5 : f32[196, 1024]
 return %6
 fund kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8
-4.3400e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8
-4.3900e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-4.4025e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
-4.4682e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2
-4.6475e-5
+2.4965e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8
+2.5009e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
+2.5381e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+2.5440e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2
+2.6891e-5
 
 aufgabe
 %0 = input 0 : f32[1024, 512, 1, 1]
@@ -699,11 +699,11 @@ aufgabe
 %31 = max %29, %30 : f32[1, 1024, 14, 14]
 return %31
 fund kachel 16x8; gruppe 1x2; gruppe 1x4
-7.0527e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-7.2476e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-7.2708e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
-7.6708e-5
-7.8045e-5 kachel 16x8; gruppe 1x2
+4.5303e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+4.6875e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+4.6942e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
+4.9886e-5
+5.0969e-5 kachel 16x8; gruppe 1x2
 
 aufgabe
 # Rand steht schon
@@ -734,11 +734,11 @@ aufgabe
 %24 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %23 : f32[1, 16, 16, 256]
 return %24
 fund kachel 16x8; gruppe 1x2; gruppe 1x4
-4.7995e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-5.2744e-5 kachel 16x8; gruppe 1x2; gruppe 2x2
-5.7928e-5 kachel 16x8; gruppe 1x2
-6.2707e-5 kachel 16x8; gruppe 2x1
-7.4958e-5
+3.1751e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+3.3479e-5 kachel 16x8; gruppe 1x2; gruppe 2x2
+3.7808e-5 kachel 16x8; gruppe 1x2
+4.0267e-5 kachel 16x8; gruppe 2x1
+4.8475e-5
 
 aufgabe
 %0 = const 0.0 : f32[]
@@ -762,11 +762,11 @@ aufgabe
 %18 = max %17, %2 : f32[1, 256, 14, 14]
 return %18
 fund kachel 16x8; gruppe 1x2
-9.3608e-5 kachel 16x8; gruppe 1x2
-9.4693e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-9.4777e-5 kachel 16x8
-9.6194e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.0812e-4
+5.0146e-5 kachel 16x8; gruppe 1x2
+5.0664e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+5.0751e-5 kachel 16x8
+5.1187e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+5.7969e-5
 
 aufgabe
 %0 = input 0 : f32[1024, 256, 1, 1]
@@ -798,11 +798,11 @@ aufgabe
 %26 = max %25, %3 : f32[1, 1024, 14, 14]
 return %26
 fund kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-3.3943e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-3.4019e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2
-3.6625e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
-3.7083e-5
-3.7548e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8
+2.4925e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+2.5271e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2
+2.7213e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
+2.7524e-5
+2.7805e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8
 
 aufgabe
 # Rand steht schon
@@ -835,12 +835,12 @@ aufgabe
 %26 = max %25, %3 : f32[1, 1024, 14, 14]
 %27 = permute perm=[0, 2, 3, 1] %26 : f32[1, 14, 14, 1024]
 return %27
-fund kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2
-4.7375e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2
-4.7854e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-4.9253e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8
-4.9977e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
-5.1375e-5
+fund kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+2.5187e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+2.5378e-5 kachel 8x16; gruppe 2x1; gruppe 4x1; gruppe 4x2
+2.5667e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
+2.6045e-5 kachel 8x16; gruppe 1x2; gruppe 1x4; gruppe 1x8
+2.6859e-5
 
 aufgabe
 # Rand steht schon
@@ -869,12 +869,12 @@ aufgabe
 %22 = permute perm=[0, 2, 3, 1] %21 : f32[1, 14, 14, 512]
 %23 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %22 : f32[1, 16, 16, 512]
 return %23
-fund kachel 16x8; gruppe 1x2; gruppe 1x4
-6.4771e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-6.5122e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-6.5198e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-6.7850e-5 kachel 16x8; gruppe 1x2
-8.7875e-5
+fund kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+4.1605e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+4.1634e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+4.1690e-5 kachel 32x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+4.2902e-5 kachel 16x8; gruppe 1x2
+5.7104e-5
 
 aufgabe
 %0 = const 0.0 : f32[]
@@ -898,11 +898,11 @@ aufgabe
 %18 = max %16, %17 : f32[1, 512, 7, 7]
 return %18
 fund kachel 16x8
-1.0111e-4 kachel 16x8
-1.0469e-4 gruppe 1x2
-1.0515e-4
-1.1844e-4 kachel 16x16
-1.2814e-4 kachel 8x32
+9.6542e-5 kachel 16x8
+9.8354e-5 gruppe 1x2
+9.8438e-5
+1.1046e-4 kachel 16x16
+1.2084e-4 kachel 8x32
 
 aufgabe
 %0 = input 0 : f32[2048, 512, 1, 1]
@@ -914,11 +914,11 @@ aufgabe
 %6 = matmul %3, %5 : f32[49, 2048]
 return %6
 fund gruppe 1x2; kachel 16x8; gruppe 2x2
-2.4605e-5 gruppe 1x2; kachel 16x8; gruppe 2x2
-2.4656e-5 gruppe 1x2; kachel 16x8; gruppe 1x4
-2.5058e-5 gruppe 2x1; kachel 16x8; gruppe 4x1
-2.6292e-5 gruppe 1x2; kachel 16x8; gruppe 2x2; gruppe 4x2
-3.4118e-5
+2.4258e-5 gruppe 1x2; kachel 16x8; gruppe 2x2
+2.4567e-5 gruppe 1x2; kachel 16x8; gruppe 1x4
+2.5151e-5 gruppe 2x1; kachel 16x8; gruppe 4x1
+2.6187e-5 gruppe 1x2; kachel 16x8; gruppe 2x2; gruppe 4x2
+3.4271e-5
 
 aufgabe
 %0 = input 0 : f32[2048, 1024, 1, 1]
@@ -955,11 +955,11 @@ aufgabe
 %31 = max %29, %30 : f32[1, 2048, 7, 7]
 return %31
 fund gruppe 1x2; gruppe 1x4
-1.1592e-4 gruppe 1x2; gruppe 1x4
-1.1846e-4 gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.2129e-4 gruppe 1x2
-1.2258e-4 kachel 8x32
-1.2558e-4
+6.0743e-5 gruppe 1x2; gruppe 1x4
+6.1115e-5 kachel 8x32
+6.1417e-5 gruppe 1x2; gruppe 1x4; gruppe 1x8
+6.3760e-5 gruppe 1x2
+6.5861e-5
 
 aufgabe
 # Rand steht schon
@@ -990,11 +990,11 @@ aufgabe
 %24 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %23 : f32[1, 9, 9, 512]
 return %24
 fund kachel 16x8; gruppe 2x1
-8.9833e-5 kachel 16x8; gruppe 2x1
-9.3410e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
-9.3882e-5 kachel 16x8; gruppe 1x2
-9.7833e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-1.0700e-4
+4.4028e-5 kachel 16x8; gruppe 2x1
+4.4517e-5 kachel 16x8; gruppe 1x2
+4.4608e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
+4.5659e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+5.3875e-5
 
 aufgabe
 %0 = const 0.0 : f32[]
@@ -1017,12 +1017,12 @@ aufgabe
 %17 = add %13, %16 : f32[1, 512, 7, 7]
 %18 = max %17, %2 : f32[1, 512, 7, 7]
 return %18
-fund kachel 16x8
-1.3705e-4 kachel 16x8
-1.4092e-4
-1.4142e-4 gruppe 1x2
-1.6258e-4 kachel 16x16
-1.7569e-4 kachel 8x32
+fund
+9.9750e-5
+9.9771e-5 kachel 16x8
+1.0040e-4 gruppe 1x2
+1.1295e-4 kachel 16x16
+1.2211e-4 kachel 8x32
 
 aufgabe
 %0 = input 0 : f32[2048, 512, 1, 1]
@@ -1054,11 +1054,11 @@ aufgabe
 %26 = max %25, %3 : f32[1, 2048, 7, 7]
 return %26
 fund gruppe 2x1; gruppe 4x1; kachel 16x8
-2.4378e-5 gruppe 2x1; gruppe 4x1; kachel 16x8
-2.5236e-5 gruppe 1x2; gruppe 2x2; kachel 16x8
-2.5552e-5 gruppe 1x2; kachel 16x8; gruppe 1x4
-2.6186e-5 gruppe 1x2; gruppe 2x2; kachel 16x8; gruppe 4x2
-3.6840e-5
+2.4393e-5 gruppe 2x1; gruppe 4x1; kachel 16x8
+2.4953e-5 gruppe 1x2; gruppe 2x2; kachel 16x8
+2.5703e-5 gruppe 1x2; kachel 16x8; gruppe 1x4
+2.6312e-5 gruppe 1x2; gruppe 2x2; kachel 16x8; gruppe 4x2
+3.6618e-5
 
 aufgabe
 %0 = const 0.0 : f32[]
@@ -1084,12 +1084,12 @@ aufgabe
 %20 = max %19, %2 : f32[1, 2048, 7, 7]
 %21 = reduce.sum axes=[2, 3] %20 : f32[1, 2048]
 return %21
-fund ausrollen 64; threads 128; threads 64
-1.9227e-6 ausrollen 64; threads 128; threads 64
-1.9246e-6 ausrollen 64; threads 128; threads 64; threads 32
-2.5122e-6 spuren an; threads 512; threads 1024; ausrollen 16
-2.5244e-6 spuren an; threads 512; threads 1024
-2.6012e-6
+fund ausrollen 64; threads 128; threads 64; threads 32
+1.8950e-6 ausrollen 64; threads 128; threads 64; threads 32
+1.9074e-6 ausrollen 64; threads 128; threads 64
+2.5091e-6 spuren an; threads 512; threads 1024; ausrollen 16
+2.5105e-6 spuren an; threads 512; threads 1024
+2.5847e-6
 
 aufgabe
 %0 = input 0 : f32[1000, 2048]
@@ -1107,11 +1107,11 @@ aufgabe
 %12 = add %10, %11 : f32[1, 1000]
 return %12
 fund teilen 4
-1.6917e-5 teilen 4
-1.7267e-5 teilen 4; ausrollen 16
-1.7354e-5 teilen 2
-1.7526e-5 threads 128
-1.8264e-5
+1.7774e-5 teilen 4
+1.7869e-5 teilen 4; ausrollen 16
+1.7886e-5 teilen 2
+1.9066e-5 threads 128
+1.9427e-5
 
 aufgabe
 # Rand steht schon
@@ -1120,11 +1120,11 @@ aufgabe
 %2 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %1 : f32[1, 226, 226, 3]
 return %2
 fund
-2.8182e-6
-3.0658e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:4,3:3,2:85; block 3:3,1:4,2:85
-4.1066e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:8,2:85,3:1; block 1:16,2:42,3:1; block 1:8,2:84,3:1
-4.1364e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:8,2:85,3:1
-4.2218e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:8,2:85,3:1; block 1:16,2:42,3:1
+2.8333e-6
+3.0849e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:4,3:3,2:85; block 3:3,1:4,2:85
+4.0952e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:8,2:85,3:1; block 1:16,2:42,3:1; block 1:8,2:84,3:1
+4.1224e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:8,2:85,3:1
+4.2238e-6 block 1:2,2:85,3:3; block 1:4,2:85,3:3; block 1:8,2:85,3:1; block 1:16,2:42,3:1
 
 aufgabe
 # Rand steht schon
@@ -1161,11 +1161,11 @@ aufgabe
 %30 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %29 : f32[1, 114, 114, 32]
 return %30
 fund kachel 16x8; gruppe 1x2
-1.6586e-5 kachel 16x8; gruppe 1x2
-1.6638e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-1.6642e-5 kachel 8x16; gruppe 2x1
-1.6795e-5 kachel 8x16; gruppe 2x1; gruppe 2x2
-2.1528e-5
+1.6531e-5 kachel 16x8; gruppe 1x2
+1.6656e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+1.6666e-5 kachel 8x16; gruppe 2x1
+1.6746e-5 kachel 8x16; gruppe 2x1; gruppe 2x2
+2.1519e-5
 
 aufgabe
 %0 = input 0 : f32[32, 1, 3, 3]
@@ -1174,11 +1174,11 @@ aufgabe
 %3 = conv2d stride=[1, 1] dilation=[1, 1] groups=32 %2, %0 : f32[1, 32, 112, 112]
 return %3
 fund block 1:1,3:4,4:112; block 1:2,3:4,4:112; block 1:2,4:112,3:4; block 4:112,1:2,3:4; block 4:56,1:4,3:4; block 4:56,1:8,3:2; block 4:56,1:16,3:1; block 4:28,1:32,3:1; ausrollen 4
-1.0887e-5 block 1:1,3:4,4:112; block 1:2,3:4,4:112; block 1:2,4:112,3:4; block 4:112,1:2,3:4; block 4:56,1:4,3:4; block 4:56,1:8,3:2; block 4:56,1:16,3:1; block 4:28,1:32,3:1; ausrollen 4
-1.0978e-5 block 1:1,3:4,4:112; block 1:2,3:4,4:112; block 1:2,4:112,3:4; block 4:112,1:2,3:4; block 4:56,1:4,3:4; block 4:56,1:8,3:2; block 4:56,1:16,3:1; block 4:28,1:32,3:1
-1.0998e-5 block 1:1,3:4,4:112; block 1:2,3:4,4:112; block 1:2,4:112,3:4; block 4:112,1:2,3:4; block 4:56,1:4,3:4; block 4:56,1:8,3:2; block 4:56,1:16,3:1; block 4:28,1:32,3:1; ausrollen 16
-1.1536e-5 block 1:1,3:4,4:112; block 1:2,3:4,4:112; block 1:2,4:112,3:4; block 4:112,1:2,3:4; block 4:56,1:4,3:4; block 4:56,1:8,3:2; block 4:56,1:16,3:1; block 4:28,1:32,3:1; block 4:14,1:32,3:2; block 4:14,3:2,1:32
-3.3451e-5
+1.1180e-5 block 1:1,3:4,4:112; block 1:2,3:4,4:112; block 1:2,4:112,3:4; block 4:112,1:2,3:4; block 4:56,1:4,3:4; block 4:56,1:8,3:2; block 4:56,1:16,3:1; block 4:28,1:32,3:1; ausrollen 4
+1.1197e-5 block 1:1,3:4,4:112; block 1:2,3:4,4:112; block 1:2,4:112,3:4; block 4:112,1:2,3:4; block 4:56,1:4,3:4; block 4:56,1:8,3:2; block 4:56,1:16,3:1; block 4:28,1:32,3:1
+1.1284e-5 block 1:1,3:4,4:112; block 1:2,3:4,4:112; block 1:2,4:112,3:4; block 4:112,1:2,3:4; block 4:56,1:4,3:4; block 4:56,1:8,3:2; block 4:56,1:16,3:1; block 4:28,1:32,3:1; ausrollen 16
+1.1799e-5 block 1:1,3:4,4:112; block 1:2,3:4,4:112; block 1:2,4:112,3:4; block 4:112,1:2,3:4; block 4:56,1:4,3:4; block 4:56,1:8,3:2; block 4:56,1:16,3:1; block 4:28,1:32,3:1; block 4:14,1:32,3:2; block 4:14,3:2,1:32
+3.4222e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -1203,11 +1203,11 @@ aufgabe
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 32]
 return %19
 fund teilen 4
-4.5498e-6 teilen 4
-3.3299e-5 teilen 2; ausrollen 4
-3.3481e-5 teilen 2
-3.6687e-5 threads 128; ausrollen 4; threads 64
-3.7050e-5
+4.6002e-6 teilen 4
+3.3671e-5 teilen 2; ausrollen 4
+3.3723e-5 teilen 2
+3.7057e-5 threads 128; ausrollen 4; threads 64
+3.7367e-5
 
 aufgabe
 %0 = input 0 : f32[8, 32, 1, 1]
@@ -1224,11 +1224,11 @@ aufgabe
 %11 = matmul %8, %10 : f32[1, 8]
 return %11
 fund threads 128
-8.9523e-7 threads 128
-9.0000e-7 threads 128; threads 64
-9.0549e-7
-9.3321e-7 threads 128; threads 64; threads 32
-9.9471e-7 teilen 2
+8.8739e-7 threads 128
+9.0312e-7
+9.0410e-7 threads 128; threads 64
+9.1563e-7 threads 128; threads 64; threads 32
+9.8535e-7 teilen 2
 
 aufgabe
 %0 = input 0 : f32[8]
@@ -1284,11 +1284,11 @@ aufgabe
 %50 = mul %49, %21 : f32[1, 32, 112, 112]
 return %50
 fund teilen 4
-1.7143e-5 teilen 4
-3.5104e-5 teilen 2
-7.2514e-5
-7.3375e-5 block 1:1,2:1,3:8
-7.3387e-5 block 1:2,2:1,3:8
+1.7286e-5 teilen 4
+3.5545e-5 teilen 2
+7.3194e-5
+7.3897e-5 block 1:2,2:1,3:8
+7.4236e-5 block 1:1,2:1,3:8
 
 aufgabe
 %0 = input 0 : f32[16, 32, 1, 1]
@@ -1318,11 +1318,11 @@ aufgabe
 %24 = add %20, %23 : f32[1, 16, 112, 112]
 return %24
 fund kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
-4.1373e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
-4.2821e-6 gruppe 2x1; gruppe 4x1; kachel 8x16; gruppe 8x1; gruppe 16x1
-4.3281e-6
-4.4275e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1
-4.6602e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; gruppe 16x2
+4.2306e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
+4.3714e-6 gruppe 2x1; gruppe 4x1; kachel 8x16; gruppe 8x1; gruppe 16x1
+4.4234e-6
+4.5960e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1
+4.7446e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; gruppe 16x2
 
 aufgabe
 # Rand steht schon
@@ -1356,12 +1356,12 @@ aufgabe
 %27 = permute perm=[0, 2, 3, 1] %26 : f32[1, 112, 112, 96]
 %28 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %27 : f32[1, 114, 114, 96]
 return %28
-fund kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 16x8; gruppe 16x2
-2.7709e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 16x8; gruppe 16x2
-2.7981e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 16x8
-2.8242e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; kachel 16x8; gruppe 4x4
-2.8266e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8
-3.1375e-5
+fund kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 16x8
+2.8909e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 16x8
+2.9357e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 16x1; kachel 16x8; gruppe 16x2
+2.9964e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2; kachel 16x8
+2.9964e-5 kachel 16x16; gruppe 2x1; gruppe 4x1; gruppe 4x2; kachel 16x8; gruppe 4x4
+3.2132e-5
 
 aufgabe
 %0 = input 0 : f32[96, 1, 3, 3]
@@ -1369,12 +1369,12 @@ aufgabe
 %2 = permute perm=[0, 3, 1, 2] %1 : f32[1, 96, 114, 114]
 %3 = conv2d stride=[2, 2] dilation=[1, 1] groups=96 %2, %0 : f32[1, 96, 56, 56]
 return %3
-fund block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 4; block 3:4,4:14,1:16
-1.5789e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 4; block 3:4,4:14,1:16
-1.5828e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 16; block 3:4,4:14,1:16
-1.6305e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 4
-1.6488e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 16
-8.2764e-5
+fund block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 16; block 3:4,4:14,1:16
+1.5311e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 16; block 3:4,4:14,1:16
+1.5470e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 4; block 3:4,4:14,1:16
+1.6000e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 4
+1.6192e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,1:8,4:14; block 3:8,1:8,4:14; block 3:8,1:16,4:7; block 3:8,4:7,1:16; ausrollen 16
+7.6375e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -1399,11 +1399,11 @@ aufgabe
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 96]
 return %19
 fund teilen 2
-4.9841e-6 teilen 2
-2.4166e-5 ausrollen 4
-2.4279e-5 ausrollen 4; threads 128
-2.4420e-5 threads 128; threads 64
-2.4649e-5
+4.9916e-6 teilen 2
+2.4001e-5 ausrollen 4
+2.4043e-5 ausrollen 4; threads 128
+2.4269e-5 threads 128; threads 64
+2.4732e-5
 
 aufgabe
 %0 = input 0 : f32[4, 96, 1, 1]
@@ -1419,12 +1419,12 @@ aufgabe
 %10 = permute perm=[1, 0] %9 : f32[96, 4]
 %11 = matmul %8, %10 : f32[1, 4]
 return %11
-fund ausrollen 4
-9.3798e-7 ausrollen 4
-9.5603e-7
-1.0156e-6 teilen 4
-1.1393e-6 ausrollen 4; teilen 2
-1.1541e-6 teilen 2
+fund
+9.3421e-7
+9.3576e-7 ausrollen 4
+1.0274e-6 teilen 4
+1.1462e-6 ausrollen 4; teilen 2
+1.1510e-6 teilen 2
 
 aufgabe
 %0 = input 0 : f32[4]
@@ -1480,11 +1480,11 @@ aufgabe
 %50 = mul %49, %21 : f32[1, 96, 56, 56]
 return %50
 fund teilen 2
-1.6851e-5 teilen 2
-3.1764e-5 block 1:2,2:1,3:8
-3.1776e-5 block 1:1,2:1,3:8
-3.1792e-5 threads 128
-3.2292e-5
+1.5001e-5 teilen 2
+2.8305e-5 threads 128
+2.8388e-5 block 1:1,2:1,3:8
+2.8547e-5 block 1:2,2:1,3:8
+2.8643e-5
 
 aufgabe
 %0 = input 0 : f32[24, 96, 1, 1]
@@ -1514,11 +1514,11 @@ aufgabe
 %24 = add %20, %23 : f32[1, 24, 56, 56]
 return %24
 fund kachel 16x8; gruppe 1x2; gruppe 1x4
-6.8386e-6 kachel 16x8; gruppe 1x2; gruppe 1x4
-6.8435e-6 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 2x4
-7.7882e-6 kachel 16x8; gruppe 2x1
-7.8586e-6 kachel 16x8; gruppe 2x1; gruppe 4x1
-9.0021e-6
+9.3785e-6 kachel 16x8; gruppe 1x2; gruppe 1x4
+9.4268e-6 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 2x4
+1.0744e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
+1.0745e-5 kachel 16x8; gruppe 2x1
+1.2417e-5
 
 aufgabe
 # Rand steht schon
@@ -1552,12 +1552,12 @@ aufgabe
 %27 = permute perm=[0, 2, 3, 1] %26 : f32[1, 56, 56, 144]
 %28 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %27 : f32[1, 58, 58, 144]
 return %28
-fund kachel 16x16; gruppe 1x2
-1.5406e-5 kachel 16x16; gruppe 1x2
-1.5461e-5 kachel 32x8; gruppe 1x2; gruppe 1x4
-1.5655e-5 kachel 16x16; gruppe 1x2; gruppe 2x2
-1.5797e-5 kachel 16x16; gruppe 2x1; gruppe 4x1
-2.1344e-5
+fund kachel 32x8; gruppe 1x2; gruppe 1x4
+5.1000e-5 kachel 32x8; gruppe 1x2; gruppe 1x4
+5.1346e-5 kachel 16x16; gruppe 2x1; gruppe 4x1
+5.1660e-5 kachel 16x16; gruppe 1x2
+5.1938e-5 kachel 16x16; gruppe 1x2; gruppe 2x2
+6.9633e-5
 
 aufgabe
 %0 = input 0 : f32[144, 1, 3, 3]
@@ -1566,11 +1566,11 @@ aufgabe
 %3 = conv2d stride=[1, 1] dilation=[1, 1] groups=144 %2, %0 : f32[1, 144, 56, 56]
 return %3
 fund block 1:2,3:4,4:28; block 1:2,4:28,3:4; block 4:28,1:2,3:4; block 4:28,1:4,3:4; block 4:28,1:8,3:2; ausrollen 16; block 4:28,3:2,1:8
-1.6532e-5 block 1:2,3:4,4:28; block 1:2,4:28,3:4; block 4:28,1:2,3:4; block 4:28,1:4,3:4; block 4:28,1:8,3:2; ausrollen 16; block 4:28,3:2,1:8
-1.6545e-5 block 1:2,3:4,4:28; block 1:2,4:28,3:4; block 4:28,1:2,3:4; block 4:28,1:4,3:4; block 4:28,1:8,3:2; ausrollen 4; block 4:28,3:2,1:8
-1.6939e-5 block 1:2,3:4,4:28; block 1:2,4:28,3:4; block 4:28,1:2,3:4; block 4:28,1:4,3:4; block 4:28,1:8,3:2; ausrollen 16
-1.6946e-5 block 1:2,3:4,4:28; block 1:2,4:28,3:4; block 4:28,1:2,3:4; block 4:28,1:4,3:4; block 4:28,1:8,3:2; ausrollen 4
-4.7967e-5
+2.0724e-5 block 1:2,3:4,4:28; block 1:2,4:28,3:4; block 4:28,1:2,3:4; block 4:28,1:4,3:4; block 4:28,1:8,3:2; ausrollen 16; block 4:28,3:2,1:8
+2.0828e-5 block 1:2,3:4,4:28; block 1:2,4:28,3:4; block 4:28,1:2,3:4; block 4:28,1:4,3:4; block 4:28,1:8,3:2; ausrollen 4; block 4:28,3:2,1:8
+2.1161e-5 block 1:2,3:4,4:28; block 1:2,4:28,3:4; block 4:28,1:2,3:4; block 4:28,1:4,3:4; block 4:28,1:8,3:2; ausrollen 4
+2.1220e-5 block 1:2,3:4,4:28; block 1:2,4:28,3:4; block 4:28,1:2,3:4; block 4:28,1:4,3:4; block 4:28,1:8,3:2; ausrollen 16
+6.1014e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -1595,11 +1595,11 @@ aufgabe
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 144]
 return %19
 fund teilen 2
-6.0488e-6 teilen 2
-2.4611e-5 ausrollen 4; threads 128
-2.4644e-5 ausrollen 4
-2.5103e-5 threads 128
-2.5125e-5
+5.8739e-6 teilen 2
+2.3716e-5 ausrollen 4; threads 128
+2.3794e-5 ausrollen 4
+2.3880e-5 threads 128
+2.4506e-5
 
 aufgabe
 %0 = input 0 : f32[6, 144, 1, 1]
@@ -1615,12 +1615,12 @@ aufgabe
 %10 = permute perm=[1, 0] %9 : f32[144, 6]
 %11 = matmul %8, %10 : f32[1, 6]
 return %11
-fund threads 128; threads 64; ausrollen 16
-1.0638e-6 threads 128; threads 64; ausrollen 16
-1.0898e-6
-1.0951e-6 threads 128; threads 64
-1.1172e-6 threads 128; threads 64; threads 32
-1.1210e-6 threads 128; threads 64; threads 32; ausrollen 16
+fund threads 128; threads 64
+1.3018e-6 threads 128; threads 64
+1.3538e-6 threads 128; threads 64; threads 32; ausrollen 16
+1.3672e-6 threads 128; threads 64; threads 32
+1.3674e-6 threads 128; threads 64; ausrollen 16
+1.3788e-6
 
 aufgabe
 %0 = input 0 : f32[6]
@@ -1676,11 +1676,11 @@ aufgabe
 %50 = mul %49, %21 : f32[1, 144, 56, 56]
 return %50
 fund teilen 2
-1.4371e-5 teilen 2
-2.6585e-5 block 1:2,2:1,3:8
-2.6692e-5 block 1:1,2:1,3:8
-2.6726e-5 threads 128
-2.7410e-5
+1.0552e-5 teilen 2
+1.9279e-5 block 1:2,2:1,3:8
+1.9372e-5 block 1:1,2:1,3:8
+1.9412e-5 threads 128
+1.9932e-5
 
 aufgabe
 %0 = input 0 : f32[24, 144, 1, 1]
@@ -1718,11 +1718,11 @@ aufgabe
 %32 = add %31, %9 : f32[1, 24, 56, 56]
 return %32
 fund kachel 16x8; gruppe 1x2; gruppe 1x4
-8.3641e-6 kachel 16x8; gruppe 1x2; gruppe 1x4
-8.4140e-6 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 2x4
-9.5903e-6 kachel 16x8; gruppe 2x1; gruppe 4x1
-9.6286e-6 kachel 16x8; gruppe 2x1
-1.0867e-5
+5.6992e-6 kachel 16x8; gruppe 1x2; gruppe 1x4
+5.7399e-6 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 2x4
+6.4741e-6 kachel 16x8; gruppe 2x1
+6.5517e-6 kachel 16x8; gruppe 2x1; gruppe 4x1
+7.4125e-6
 
 aufgabe
 # Rand steht schon
@@ -1756,12 +1756,12 @@ aufgabe
 %27 = permute perm=[0, 2, 3, 1] %26 : f32[1, 56, 56, 144]
 %28 = pad lo=[0, 2, 2, 0] hi=[0, 2, 2, 0] value=0.0 %27 : f32[1, 60, 60, 144]
 return %28
-fund kachel 16x16; gruppe 1x2
-5.4469e-5 kachel 16x16; gruppe 1x2
-5.5822e-5 kachel 16x16; gruppe 1x2; gruppe 2x2
-5.6475e-5 kachel 16x16; gruppe 2x1; gruppe 4x1
-5.7501e-5 kachel 32x8; gruppe 1x2; gruppe 1x4
-7.3167e-5
+fund kachel 32x8; gruppe 1x2; gruppe 1x4
+1.0299e-5 kachel 32x8; gruppe 1x2; gruppe 1x4
+1.0320e-5 kachel 16x16; gruppe 1x2
+1.0437e-5 kachel 16x16; gruppe 1x2; gruppe 2x2
+1.0560e-5 kachel 16x16; gruppe 2x1; gruppe 4x1
+1.4234e-5
 
 aufgabe
 %0 = input 0 : f32[144, 1, 5, 5]
@@ -1770,11 +1770,11 @@ aufgabe
 %3 = conv2d stride=[2, 2] dilation=[1, 1] groups=144 %2, %0 : f32[1, 144, 28, 28]
 return %3
 fund block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 64
-1.1200e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 64
-1.2621e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:4,4:14,1:16; ausrollen 64
-1.3052e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 16
-1.4387e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:4,4:14,1:16; ausrollen 16
-6.0667e-5
+5.5797e-6 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 64
+6.2672e-6 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:4,4:14,1:16; ausrollen 64
+6.4885e-6 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 16
+7.1420e-6 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,1:4,4:28; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:4,4:14,1:16; ausrollen 16
+2.9738e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -1799,11 +1799,11 @@ aufgabe
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 144]
 return %19
 fund threads 128; threads 64
-4.4799e-6 threads 128; threads 64
-4.6351e-6 threads 128
-4.6638e-6
-4.8901e-6 teilen 2
-5.3935e-6 threads 512
+2.2924e-6 threads 128; threads 64
+2.3222e-6 threads 128
+2.3385e-6
+2.4938e-6 teilen 2
+2.7085e-6 threads 512
 
 aufgabe
 %0 = input 0 : f32[6, 144, 1, 1]
@@ -1819,12 +1819,12 @@ aufgabe
 %10 = permute perm=[1, 0] %9 : f32[144, 6]
 %11 = matmul %8, %10 : f32[1, 6]
 return %11
-fund threads 128; threads 64
-1.4934e-6 threads 128; threads 64
-1.5680e-6 threads 128; threads 64; ausrollen 16
-1.5761e-6 threads 128; threads 64; threads 32; ausrollen 16
-1.5924e-6
-1.5951e-6 threads 128; threads 64; threads 32
+fund threads 128; threads 64; ausrollen 16
+1.0540e-6 threads 128; threads 64; ausrollen 16
+1.0716e-6
+1.0894e-6 threads 128; threads 64
+1.1252e-6 threads 128; threads 64; threads 32
+1.1345e-6 threads 128; threads 64; threads 32; ausrollen 16
 
 aufgabe
 %0 = input 0 : f32[6]
@@ -1880,11 +1880,11 @@ aufgabe
 %50 = mul %49, %23 : f32[1, 144, 28, 28]
 return %50
 fund block 1:2,2:1,3:8
-1.2358e-5 block 1:2,2:1,3:8
-1.2373e-5 threads 128
-1.2494e-5 teilen 2
-1.2526e-5 block 1:1,2:1,3:8
-1.2534e-5
+5.0239e-6 block 1:2,2:1,3:8
+5.0528e-6
+5.0718e-6 threads 128
+5.1144e-6 block 1:1,2:1,3:8
+5.2149e-6 teilen 2
 
 aufgabe
 %0 = input 0 : f32[40, 144, 1, 1]
@@ -1913,12 +1913,12 @@ aufgabe
 %23 = expand %22 : f32[1, 40, 28, 28]
 %24 = add %20, %23 : f32[1, 40, 28, 28]
 return %24
-fund kachel 16x8; gruppe 2x1; gruppe 2x2
-1.7956e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-1.9092e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.9480e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
-2.2348e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
-2.7213e-5
+fund kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+3.6012e-6 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+3.7754e-6 kachel 16x8; gruppe 2x1; gruppe 4x1
+3.7823e-6 kachel 16x8; gruppe 2x1; gruppe 2x2
+4.4287e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+5.4628e-6
 
 aufgabe
 # Rand steht schon
@@ -1953,11 +1953,11 @@ aufgabe
 %28 = pad lo=[0, 2, 2, 0] hi=[0, 2, 2, 0] value=0.0 %27 : f32[1, 32, 32, 240]
 return %28
 fund kachel 16x8; gruppe 1x2
-1.3741e-5 kachel 16x8; gruppe 1x2
-1.4045e-5 kachel 16x8; gruppe 1x2; gruppe 2x2
-1.4635e-5 kachel 16x8; gruppe 1x2; gruppe 2x2; gruppe 4x2
-1.4712e-5
-1.6323e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+8.5580e-6 kachel 16x8; gruppe 1x2
+8.7937e-6 kachel 16x8; gruppe 1x2; gruppe 2x2
+9.1307e-6 kachel 16x8; gruppe 1x2; gruppe 2x2; gruppe 4x2
+9.1396e-6
+1.0233e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
 
 aufgabe
 %0 = input 0 : f32[240, 1, 5, 5]
@@ -1966,11 +1966,11 @@ aufgabe
 %3 = conv2d stride=[1, 1] dilation=[1, 1] groups=240 %2, %0 : f32[1, 240, 28, 28]
 return %3
 fund block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,4:28,1:2; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 64
-1.6642e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,4:28,1:2; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 64
-1.9015e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,4:28,1:2; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:4,4:14,1:16; ausrollen 64
-1.9079e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,4:28,1:2; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:4,4:14,1:16; ausrollen 64; block 4:14,3:4,1:16
-1.9398e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,4:28,1:2; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 16
-6.2062e-5
+1.2191e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,4:28,1:2; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 64
+1.3893e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,4:28,1:2; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:4,4:14,1:16; ausrollen 64
+1.3973e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,4:28,1:2; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:4,4:14,1:16; ausrollen 64; block 4:14,3:4,1:16
+1.4262e-5 block 1:2,3:4,4:28; block 3:4,1:2,4:28; block 3:4,4:28,1:2; block 3:4,4:28,1:4; block 3:4,4:28,1:8; block 3:2,4:28,1:16; ausrollen 16
+4.5550e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -1994,12 +1994,12 @@ aufgabe
 %18 = mul %13, %17 : f32[1, 240, 28, 28]
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 240]
 return %19
-fund threads 128
-2.7036e-6 threads 128
-2.7211e-6 threads 512
-2.7375e-6
-2.7398e-6 threads 128; threads 64
-2.7968e-6 teilen 2
+fund threads 512
+3.6429e-6 threads 512
+3.6467e-6 threads 128
+3.6572e-6 threads 128; threads 64
+3.7232e-6 teilen 2
+3.7472e-6
 
 aufgabe
 %0 = input 0 : f32[10, 240, 1, 1]
@@ -2015,12 +2015,12 @@ aufgabe
 %10 = permute perm=[1, 0] %9 : f32[240, 10]
 %11 = matmul %8, %10 : f32[1, 10]
 return %11
-fund teilen 8
-1.4298e-6 teilen 8
-1.4350e-6 teilen 4
-1.4409e-6 teilen 4; ausrollen 4
-1.4569e-6
-1.4896e-6 threads 128; threads 64; threads 32
+fund threads 128; threads 64; threads 32
+1.4622e-6 threads 128; threads 64; threads 32
+1.4758e-6 teilen 4; ausrollen 4
+1.5012e-6 teilen 4
+1.5179e-6 teilen 8
+1.5447e-6
 
 aufgabe
 %0 = input 0 : f32[10]
@@ -2076,11 +2076,11 @@ aufgabe
 %50 = mul %49, %21 : f32[1, 240, 28, 28]
 return %50
 fund
-1.0531e-5
-1.0646e-5 threads 128
-1.0683e-5 threads 512
-1.0724e-5 block 1:2,2:1,3:8
-1.0810e-5 teilen 2
+6.9067e-6
+7.0353e-6 threads 512
+7.0851e-6 threads 128
+7.2489e-6 teilen 2
+7.2665e-6 block 1:2,2:1,3:8
 
 aufgabe
 %0 = input 0 : f32[40, 240, 1, 1]
@@ -2117,12 +2117,12 @@ aufgabe
 %31 = add %27, %30 : f32[1, 40, 28, 28]
 %32 = add %31, %9 : f32[1, 40, 28, 28]
 return %32
-fund kachel 16x8
-2.5447e-5 kachel 16x8
-2.5629e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
-2.5784e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-2.6906e-5 kachel 16x8; gruppe 2x1
-4.0090e-5
+fund kachel 16x8; gruppe 2x1; gruppe 4x1
+7.0489e-6 kachel 16x8; gruppe 2x1; gruppe 4x1
+7.1097e-6 kachel 16x8; gruppe 2x1; gruppe 2x2
+7.1476e-6 kachel 16x8; gruppe 2x1
+7.1719e-6 kachel 16x8
+1.0792e-5
 
 aufgabe
 # Rand steht schon
@@ -2157,11 +2157,11 @@ aufgabe
 %28 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %27 : f32[1, 30, 30, 240]
 return %28
 fund kachel 16x8; gruppe 1x2
-1.3699e-5 kachel 16x8; gruppe 1x2
-1.4030e-5 kachel 16x8; gruppe 1x2; gruppe 2x2
-1.4616e-5 kachel 16x8; gruppe 1x2; gruppe 2x2; gruppe 4x2
-1.4638e-5
-1.6371e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+1.3711e-5 kachel 16x8; gruppe 1x2
+1.4028e-5 kachel 16x8; gruppe 1x2; gruppe 2x2
+1.4610e-5
+1.4643e-5 kachel 16x8; gruppe 1x2; gruppe 2x2; gruppe 4x2
+1.6314e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
 
 aufgabe
 %0 = input 0 : f32[240, 1, 3, 3]
@@ -2169,12 +2169,12 @@ aufgabe
 %2 = permute perm=[0, 3, 1, 2] %1 : f32[1, 240, 30, 30]
 %3 = conv2d stride=[2, 2] dilation=[1, 1] groups=240 %2, %0 : f32[1, 240, 14, 14]
 return %3
-fund block 1:2,3:7,4:14; block 1:4,3:7,4:14; block 3:7,1:4,4:14; block 3:7,1:8,4:14; block 3:7,4:14,1:8; ausrollen 4
-4.2232e-6 block 1:2,3:7,4:14; block 1:4,3:7,4:14; block 3:7,1:4,4:14; block 3:7,1:8,4:14; block 3:7,4:14,1:8; ausrollen 4
-4.2387e-6 block 1:2,3:7,4:14; block 1:4,3:7,4:14; block 3:7,1:4,4:14; block 3:7,1:8,4:14; block 3:7,4:14,1:8; ausrollen 16
-4.6333e-6 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; block 3:14,1:8,4:7; block 3:14,4:7,1:8; ausrollen 4; block 4:7,3:14,1:8
-4.6469e-6 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; block 3:14,1:8,4:7; block 3:14,4:7,1:8; ausrollen 16; block 4:7,3:14,1:8
-2.0375e-5
+fund block 1:2,3:7,4:14; block 1:4,3:7,4:14; block 3:7,1:4,4:14; block 3:7,1:8,4:14; block 3:7,4:14,1:8; ausrollen 16
+4.1995e-6 block 1:2,3:7,4:14; block 1:4,3:7,4:14; block 3:7,1:4,4:14; block 3:7,1:8,4:14; block 3:7,4:14,1:8; ausrollen 16
+4.2120e-6 block 1:2,3:7,4:14; block 1:4,3:7,4:14; block 3:7,1:4,4:14; block 3:7,1:8,4:14; block 3:7,4:14,1:8; ausrollen 4
+4.6190e-6 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; block 3:14,1:8,4:7; block 3:14,4:7,1:8; ausrollen 16; block 4:7,3:14,1:8
+4.6413e-6 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; block 3:14,1:8,4:7; block 3:14,4:7,1:8; ausrollen 4; block 4:7,3:14,1:8
+2.0140e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -2198,12 +2198,12 @@ aufgabe
 %18 = mul %12, %17 : f32[1, 240, 14, 14]
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 240]
 return %19
-fund threads 128; ausrollen 16; threads 64
-2.2159e-6 threads 128; ausrollen 16; threads 64
-2.3613e-6 threads 512
-2.3654e-6 threads 128; ausrollen 16
-2.5260e-6 threads 128
-2.6667e-6
+fund threads 128; ausrollen 16
+3.5713e-6 threads 128; ausrollen 16
+3.5738e-6 threads 128
+3.5741e-6 threads 128; ausrollen 16; threads 64
+3.7712e-6
+3.9468e-6 threads 512
 
 aufgabe
 %0 = input 0 : f32[10, 240, 1, 1]
@@ -2219,12 +2219,12 @@ aufgabe
 %10 = permute perm=[1, 0] %9 : f32[240, 10]
 %11 = matmul %8, %10 : f32[1, 10]
 return %11
-fund teilen 4
-2.2435e-6 teilen 4
-2.2534e-6 teilen 4; ausrollen 4
-2.2910e-6 teilen 8
-2.2940e-6
-2.3058e-6 threads 128; threads 64; threads 32
+fund threads 128; threads 64; threads 32
+1.3811e-6 threads 128; threads 64; threads 32
+1.4013e-6 teilen 4; ausrollen 4
+1.4196e-6 teilen 4
+1.4302e-6 teilen 8
+1.4509e-6
 
 aufgabe
 %0 = input 0 : f32[10]
@@ -2279,12 +2279,12 @@ aufgabe
 %49 = expand %48 : f32[1, 240, 14, 14]
 %50 = mul %49, %23 : f32[1, 240, 14, 14]
 return %50
-fund threads 512
-4.9837e-6 threads 512
-5.0625e-6
-5.2733e-6 threads 128
-5.3384e-6 block 1:2,2:1,3:8
-5.5960e-6 teilen 2
+fund
+8.1600e-6
+8.4127e-6 threads 512
+8.6144e-6 threads 128
+8.6272e-6 block 1:2,2:1,3:8
+9.2635e-6 teilen 2
 
 aufgabe
 %0 = input 0 : f32[80, 240, 1, 1]
@@ -2314,11 +2314,11 @@ aufgabe
 %24 = add %20, %23 : f32[1, 80, 14, 14]
 return %24
 fund kachel 16x8; gruppe 1x2
-1.2063e-5 kachel 16x8; gruppe 1x2
-1.2143e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-1.2182e-5 kachel 16x8; gruppe 2x1
-1.2469e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-1.3776e-5
+1.9838e-5 kachel 16x8; gruppe 1x2
+2.0223e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+2.0238e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+2.0319e-5 kachel 16x8; gruppe 2x1
+2.2167e-5
 
 aufgabe
 # Rand steht schon
@@ -2353,11 +2353,11 @@ aufgabe
 %28 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %27 : f32[1, 16, 16, 480]
 return %28
 fund gruppe 1x2; kachel 16x8; gruppe 1x4
-1.4421e-5 gruppe 1x2; kachel 16x8; gruppe 1x4
-1.4821e-5 gruppe 2x1; gruppe 2x2
-1.5173e-5 gruppe 2x1; gruppe 2x2; kachel 16x8
-1.5208e-5
-1.5344e-5 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8
+1.8830e-5 gruppe 1x2; kachel 16x8; gruppe 1x4
+1.9453e-5 gruppe 2x1; gruppe 2x2
+2.0030e-5 gruppe 2x1; gruppe 2x2; kachel 16x8
+2.0065e-5
+2.0321e-5 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8
 
 aufgabe
 %0 = input 0 : f32[480, 1, 3, 3]
@@ -2365,12 +2365,12 @@ aufgabe
 %2 = permute perm=[0, 3, 1, 2] %1 : f32[1, 480, 16, 16]
 %3 = conv2d stride=[1, 1] dilation=[1, 1] groups=480 %2, %0 : f32[1, 480, 14, 14]
 return %3
-fund block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 16
-8.4643e-6 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 16
-8.5559e-6 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 4
-8.8950e-6 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 4; block 3:3,4:14,1:16
-8.9643e-6 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 16; block 3:3,4:14,1:16
-2.1429e-5
+fund block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 4
+9.4554e-6 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 4
+9.5446e-6 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 16
+9.8541e-6 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 16; block 3:3,4:14,1:16
+9.8691e-6 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; block 3:7,4:14,1:8; ausrollen 4; block 3:3,4:14,1:16
+2.4313e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -2395,11 +2395,11 @@ aufgabe
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 480]
 return %19
 fund ausrollen 16
-6.2667e-6 ausrollen 16
-6.2813e-6
-6.3030e-6 threads 128
-6.3101e-6 threads 128; threads 64
-6.3140e-6 ausrollen 16; threads 128
+6.2678e-6 ausrollen 16
+6.2892e-6
+6.3504e-6 ausrollen 16; threads 128
+6.3527e-6 threads 128; threads 64
+6.3593e-6 threads 128
 
 aufgabe
 %0 = input 0 : f32[20, 480, 1, 1]
@@ -2415,12 +2415,12 @@ aufgabe
 %10 = permute perm=[1, 0] %9 : f32[480, 20]
 %11 = matmul %8, %10 : f32[1, 20]
 return %11
-fund ausrollen 16; threads 128
-3.2342e-6 ausrollen 16; threads 128
-3.2716e-6 ausrollen 16; threads 128; threads 64
-3.2762e-6 ausrollen 16; threads 128; threads 64; threads 32
-3.4458e-6 ausrollen 16
-3.6563e-6
+fund ausrollen 16; threads 128; threads 64; threads 32
+2.6181e-6 ausrollen 16; threads 128; threads 64; threads 32
+2.6215e-6 ausrollen 16; threads 128
+2.6525e-6 ausrollen 16; threads 128; threads 64
+2.8083e-6 ausrollen 16
+2.8791e-6
 
 aufgabe
 %0 = input 0 : f32[20]
@@ -2475,12 +2475,12 @@ aufgabe
 %49 = expand %48 : f32[1, 480, 14, 14]
 %50 = mul %49, %21 : f32[1, 480, 14, 14]
 return %50
-fund
-5.9770e-6
-6.3125e-6 threads 512
-6.3131e-6 block 1:1,2:1,3:8
-7.3020e-6 block 1:2,2:1,3:8
-7.9585e-6 threads 128
+fund threads 512
+1.5462e-5 threads 512
+1.6492e-5
+1.6543e-5 threads 128
+1.6864e-5 block 1:2,2:1,3:8
+1.7959e-5 block 1:1,2:1,3:8
 
 aufgabe
 %0 = input 0 : f32[80, 480, 1, 1]
@@ -2517,12 +2517,12 @@ aufgabe
 %31 = add %27, %30 : f32[1, 80, 14, 14]
 %32 = add %31, %9 : f32[1, 80, 14, 14]
 return %32
-fund gruppe 2x1; kachel 16x8; gruppe 2x2
-5.5086e-5 gruppe 2x1; kachel 16x8; gruppe 2x2
-5.5236e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 4x2
-5.5968e-5 kachel 16x8; gruppe 1x2
-5.7907e-5 gruppe 2x1; kachel 16x8
-5.9094e-5
+fund gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 4x2
+1.9224e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 4x2
+1.9237e-5 kachel 16x8; gruppe 1x2
+1.9346e-5 gruppe 2x1; kachel 16x8; gruppe 2x2
+1.9797e-5 gruppe 2x1; kachel 16x8
+2.1979e-5
 
 aufgabe
 # Rand steht schon
@@ -2557,11 +2557,11 @@ aufgabe
 %28 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %27 : f32[1, 16, 16, 480]
 return %28
 fund gruppe 1x2; kachel 16x8; gruppe 1x4
-6.8437e-6 gruppe 1x2; kachel 16x8; gruppe 1x4
-7.0076e-6 gruppe 2x1; gruppe 2x2
-7.2467e-6
-7.2637e-6 gruppe 2x1; gruppe 2x2; kachel 16x8
-7.3277e-6 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8
+7.7701e-6 gruppe 1x2; kachel 16x8; gruppe 1x4
+8.0078e-6 gruppe 2x1; gruppe 2x2
+8.2098e-6 gruppe 2x1; gruppe 2x2; kachel 16x8
+8.2383e-6
+8.3093e-6 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8
 
 aufgabe
 %0 = input 0 : f32[20, 480, 1, 1]
@@ -2577,12 +2577,12 @@ aufgabe
 %10 = permute perm=[1, 0] %9 : f32[480, 20]
 %11 = matmul %8, %10 : f32[1, 20]
 return %11
-fund ausrollen 16; threads 128; threads 64; threads 32
-1.3735e-6 ausrollen 16; threads 128; threads 64; threads 32
-1.3900e-6 ausrollen 16; threads 128
-1.3910e-6 ausrollen 16; threads 128; threads 64
-1.4861e-6 ausrollen 16
-1.5598e-6
+fund ausrollen 16; threads 128; threads 64
+1.8322e-6 ausrollen 16; threads 128; threads 64
+1.8333e-6 ausrollen 16; threads 128
+1.8361e-6 ausrollen 16; threads 128; threads 64; threads 32
+1.9234e-6 ausrollen 16
+2.0573e-6
 
 aufgabe
 %0 = input 0 : f32[20]
@@ -2638,11 +2638,11 @@ aufgabe
 %50 = mul %49, %23 : f32[1, 480, 14, 14]
 return %50
 fund threads 512
-3.9169e-6 threads 512
-4.3166e-6 threads 128
-4.4375e-6
-4.4599e-6 block 1:2,2:1,3:8
-4.5797e-6 block 1:1,2:1,3:8
+3.1422e-6 threads 512
+3.5104e-6 threads 128
+3.5281e-6
+3.5798e-6 block 1:2,2:1,3:8
+3.7424e-6 block 1:1,2:1,3:8
 
 aufgabe
 # Rand steht schon
@@ -2677,11 +2677,11 @@ aufgabe
 %28 = pad lo=[0, 2, 2, 0] hi=[0, 2, 2, 0] value=0.0 %27 : f32[1, 18, 18, 480]
 return %28
 fund gruppe 1x2; kachel 16x8; gruppe 1x4
-1.1477e-5 gruppe 1x2; kachel 16x8; gruppe 1x4
-1.1763e-5 gruppe 2x1; gruppe 2x2
-1.2083e-5 gruppe 2x1; gruppe 2x2; kachel 16x8
-1.2289e-5
-1.2320e-5 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8
+7.1864e-6 gruppe 1x2; kachel 16x8; gruppe 1x4
+7.3385e-6 gruppe 2x1; gruppe 2x2
+7.6094e-6 gruppe 2x1; gruppe 2x2; kachel 16x8
+7.6420e-6
+7.6786e-6 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8
 
 aufgabe
 %0 = input 0 : f32[480, 1, 5, 5]
@@ -2689,12 +2689,12 @@ aufgabe
 %2 = permute perm=[0, 3, 1, 2] %1 : f32[1, 480, 18, 18]
 %3 = conv2d stride=[1, 1] dilation=[1, 1] groups=480 %2, %0 : f32[1, 480, 14, 14]
 return %3
-fund block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,4:14,1:2; block 3:7,4:14,1:4; ausrollen 64; block 3:7,4:14,1:8
-1.1956e-5 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,4:14,1:2; block 3:7,4:14,1:4; ausrollen 64; block 3:7,4:14,1:8
-1.2628e-5 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8
-1.2847e-5 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8; ausrollen 16
-1.5114e-5 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8; block 4:7,3:14,1:4
-3.4229e-5
+fund block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8
+7.3647e-6 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8
+7.5187e-6 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,4:14,1:2; block 3:7,4:14,1:4; ausrollen 64; block 3:7,4:14,1:8
+8.8791e-6 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8; ausrollen 16
+9.6350e-6 block 1:2,3:14,4:7; block 3:14,1:2,4:7; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8; block 4:7,3:14,1:4
+2.1350e-5
 
 aufgabe
 %0 = input 0 : f32[112, 480, 1, 1]
@@ -2724,11 +2724,11 @@ aufgabe
 %24 = add %20, %23 : f32[1, 112, 14, 14]
 return %24
 fund gruppe 2x1; kachel 16x8; gruppe 2x2
-2.6537e-5 gruppe 2x1; kachel 16x8; gruppe 2x2
-2.6986e-5 gruppe 1x2; kachel 16x8; gruppe 1x4
-2.7764e-5 gruppe 1x2; kachel 16x8
-2.8292e-5 gruppe 2x1; kachel 16x8
-3.3703e-5
+1.3365e-5 gruppe 2x1; kachel 16x8; gruppe 2x2
+1.3900e-5 gruppe 1x2; kachel 16x8; gruppe 1x4
+1.4229e-5 gruppe 1x2; kachel 16x8
+1.4550e-5 gruppe 2x1; kachel 16x8
+1.7677e-5
 
 aufgabe
 # Rand steht schon
@@ -2762,12 +2762,12 @@ aufgabe
 %27 = permute perm=[0, 2, 3, 1] %26 : f32[1, 14, 14, 672]
 %28 = pad lo=[0, 2, 2, 0] hi=[0, 2, 2, 0] value=0.0 %27 : f32[1, 18, 18, 672]
 return %28
-fund gruppe 1x2; gruppe 1x4; kachel 16x8
-4.3450e-5 gruppe 1x2; gruppe 1x4; kachel 16x8
-4.4262e-5 gruppe 1x2; gruppe 1x4; kachel 16x8; gruppe 1x8
-4.4803e-5 gruppe 1x2; gruppe 2x2
-4.5125e-5
-4.5350e-5 gruppe 1x2; gruppe 1x4
+fund gruppe 1x2; gruppe 2x2
+1.1672e-5 gruppe 1x2; gruppe 2x2
+1.1781e-5 gruppe 1x2; gruppe 1x4; kachel 16x8
+1.1892e-5 gruppe 1x2; gruppe 1x4
+1.1899e-5 gruppe 1x2; gruppe 1x4; kachel 16x8; gruppe 1x8
+1.2075e-5
 
 aufgabe
 %0 = input 0 : f32[672, 1, 5, 5]
@@ -2776,11 +2776,11 @@ aufgabe
 %3 = conv2d stride=[1, 1] dilation=[1, 1] groups=672 %2, %0 : f32[1, 672, 14, 14]
 return %3
 fund block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; ausrollen 64; block 3:7,4:14,1:8
-3.6744e-5 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; ausrollen 64; block 3:7,4:14,1:8
-3.9656e-5 threads 512; block 3:14,1:2,4:14; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8
-4.3350e-5 threads 512; block 3:14,1:2,4:14; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8; ausrollen 16
-4.8100e-5 threads 512; block 3:14,1:2,4:14; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8; block 4:7,3:14,1:4
-1.0977e-4
+1.1864e-5 block 1:2,3:7,4:14; block 3:7,1:2,4:14; block 3:7,1:4,4:14; block 3:7,4:14,1:4; ausrollen 64; block 3:7,4:14,1:8
+1.3010e-5 threads 512; block 3:14,1:2,4:14; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8
+1.4133e-5 threads 512; block 3:14,1:2,4:14; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8; ausrollen 16
+1.5649e-5 threads 512; block 3:14,1:2,4:14; block 3:14,1:4,4:7; ausrollen 64; block 3:14,1:8,4:7; block 3:14,4:7,1:8; block 4:7,3:14,1:8; block 4:7,3:14,1:4
+3.5368e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -2804,12 +2804,12 @@ aufgabe
 %18 = mul %13, %17 : f32[1, 672, 14, 14]
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 672]
 return %19
-fund threads 128
-2.4279e-6 threads 128
-2.4280e-6 ausrollen 16; threads 128
-2.4391e-6 ausrollen 16
-2.4785e-6 threads 128; threads 64
-2.5083e-6
+fund ausrollen 16; threads 128
+3.4018e-6 ausrollen 16; threads 128
+3.4027e-6 threads 128
+3.4061e-6 threads 128; threads 64
+3.5276e-6 ausrollen 16
+3.5375e-6
 
 aufgabe
 %0 = input 0 : f32[28, 672, 1, 1]
@@ -2826,11 +2826,11 @@ aufgabe
 %11 = matmul %8, %10 : f32[1, 28]
 return %11
 fund teilen 4; ausrollen 16
-1.7792e-6 teilen 4; ausrollen 16
-1.7844e-6 teilen 4
-2.4063e-6
-2.4333e-6 teilen 2
-2.5278e-6 teilen 2; ausrollen 16
+2.5175e-6 teilen 4; ausrollen 16
+2.5197e-6 teilen 4
+3.3095e-6
+3.4806e-6 teilen 2; ausrollen 16
+3.5099e-6 teilen 2
 
 aufgabe
 %0 = input 0 : f32[28]
@@ -2886,11 +2886,11 @@ aufgabe
 %50 = mul %49, %21 : f32[1, 672, 14, 14]
 return %50
 fund threads 128
-7.3068e-6 threads 128
-7.3500e-6
-7.5823e-6 block 1:2,2:1,3:8
-7.8152e-6 block 1:1,2:1,3:8
-8.5500e-6 threads 512
+5.5645e-6 threads 128
+5.5794e-6
+5.7917e-6 block 1:2,2:1,3:8
+5.9486e-6 block 1:1,2:1,3:8
+6.3836e-6 threads 512
 
 aufgabe
 %0 = input 0 : f32[112, 672, 1, 1]
@@ -2928,11 +2928,11 @@ aufgabe
 %32 = add %31, %9 : f32[1, 112, 14, 14]
 return %32
 fund kachel 16x8; gruppe 2x1; gruppe 2x2
-1.5690e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-1.6156e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-1.6819e-5 kachel 16x8; gruppe 1x2
-1.7389e-5 kachel 16x8; gruppe 2x1
-2.0833e-5
+2.3640e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+2.4076e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+2.5042e-5 kachel 16x8; gruppe 1x2
+2.5318e-5 kachel 16x8; gruppe 2x1
+3.0488e-5
 
 aufgabe
 # Rand steht schon
@@ -2966,12 +2966,12 @@ aufgabe
 %27 = permute perm=[0, 2, 3, 1] %26 : f32[1, 14, 14, 672]
 %28 = pad lo=[0, 2, 2, 0] hi=[0, 2, 2, 0] value=0.0 %27 : f32[1, 18, 18, 672]
 return %28
-fund gruppe 1x2; gruppe 2x2
-1.7260e-5 gruppe 1x2; gruppe 2x2
-1.7428e-5 gruppe 1x2; gruppe 1x4; kachel 16x8
-1.7583e-5 gruppe 1x2; gruppe 1x4; kachel 16x8; gruppe 1x8
-1.7670e-5 gruppe 1x2; gruppe 1x4
-1.8045e-5
+fund gruppe 1x2; gruppe 1x4; kachel 16x8
+1.2712e-5 gruppe 1x2; gruppe 1x4; kachel 16x8
+1.2855e-5 gruppe 1x2; gruppe 1x4; kachel 16x8; gruppe 1x8
+1.2880e-5 gruppe 1x2; gruppe 2x2
+1.2912e-5 gruppe 1x2; gruppe 1x4
+1.3059e-5
 
 aufgabe
 %0 = input 0 : f32[28, 672, 1, 1]
@@ -2988,11 +2988,11 @@ aufgabe
 %11 = matmul %8, %10 : f32[1, 28]
 return %11
 fund teilen 4
-1.7788e-6 teilen 4
-1.7975e-6 teilen 4; ausrollen 16
-2.4219e-6
-2.4549e-6 teilen 2; ausrollen 16
-2.4690e-6 teilen 2
+2.5174e-6 teilen 4
+2.5189e-6 teilen 4; ausrollen 16
+3.3062e-6
+3.4598e-6 teilen 2; ausrollen 16
+3.4966e-6 teilen 2
 
 aufgabe
 %0 = input 0 : f32[28]
@@ -3047,12 +3047,12 @@ aufgabe
 %49 = expand %48 : f32[1, 672, 14, 14]
 %50 = mul %49, %23 : f32[1, 672, 14, 14]
 return %50
-fund
-3.9028e-6
-3.9278e-6 threads 128
-4.1041e-6 block 1:2,2:1,3:8
-4.1891e-6 block 1:1,2:1,3:8
-4.3798e-6 threads 512
+fund threads 128
+3.9334e-6 threads 128
+4.0568e-6
+4.0889e-6 block 1:2,2:1,3:8
+4.1823e-6 block 1:1,2:1,3:8
+4.3674e-6 threads 512
 
 aufgabe
 %0 = input 0 : f32[672, 1, 5, 5]
@@ -3061,11 +3061,11 @@ aufgabe
 %3 = conv2d stride=[2, 2] dilation=[1, 1] groups=672 %2, %0 : f32[1, 672, 7, 7]
 return %3
 fund block 3:7,1:5,4:7; block 3:7,1:10,4:3; block 3:3,1:20,4:3; block 3:1,1:40,4:3; ausrollen 64; block 3:2,1:40,4:1; block 3:2,1:40,4:2; block 3:4,1:40,4:2
-1.8986e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:3; block 3:3,1:20,4:3; block 3:1,1:40,4:3; ausrollen 64; block 3:2,1:40,4:1; block 3:2,1:40,4:2; block 3:4,1:40,4:2
-2.4835e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:3; block 3:3,1:20,4:3; block 3:1,1:40,4:3; ausrollen 64; block 3:2,1:40,4:1; block 3:1,1:40,4:2; ausrollen 16
-2.5172e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:3; block 3:3,1:20,4:3; block 3:1,1:40,4:3; ausrollen 64; block 3:2,1:40,4:1; block 1:40,3:2,4:1; block 1:80,3:2,4:1
-2.5875e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:3; block 3:3,1:20,4:3; block 3:1,1:40,4:3; ausrollen 64; block 3:2,1:40,4:1; block 3:1,1:40,4:2
-3.1762e-5
+5.8083e-6 block 3:7,1:5,4:7; block 3:7,1:10,4:3; block 3:3,1:20,4:3; block 3:1,1:40,4:3; ausrollen 64; block 3:2,1:40,4:1; block 3:2,1:40,4:2; block 3:4,1:40,4:2
+7.2308e-6 block 3:7,1:5,4:7; block 3:7,1:10,4:3; block 3:3,1:20,4:3; block 3:1,1:40,4:3; ausrollen 64; block 3:2,1:40,4:1; block 1:40,3:2,4:1; block 1:80,3:2,4:1
+7.3398e-6 block 3:7,1:5,4:7; block 3:7,1:10,4:3; block 3:3,1:20,4:3; block 3:1,1:40,4:3; ausrollen 64; block 3:2,1:40,4:1; block 3:1,1:40,4:2
+7.6018e-6 block 3:7,1:5,4:7; block 3:7,1:10,4:3; block 3:3,1:20,4:3; block 3:1,1:40,4:3; ausrollen 64; block 3:2,1:40,4:1; block 3:1,1:40,4:2; ausrollen 16
+9.0774e-6
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -3089,12 +3089,12 @@ aufgabe
 %18 = mul %12, %17 : f32[1, 672, 7, 7]
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 672]
 return %19
-fund threads 512
-1.8422e-6 threads 512
-1.8464e-6 threads 512; ausrollen 16
-1.9830e-6
-2.1709e-6 threads 512; threads 1024; ausrollen 16
-2.1733e-6 threads 512; threads 1024
+fund threads 512; ausrollen 16
+2.6350e-6 threads 512; ausrollen 16
+2.6351e-6 threads 512
+2.7537e-6
+3.0966e-6 threads 512; threads 1024
+3.1000e-6 threads 512; threads 1024; ausrollen 16
 
 aufgabe
 %0 = input 0 : f32[28, 672, 1, 1]
@@ -3111,11 +3111,11 @@ aufgabe
 %11 = matmul %8, %10 : f32[1, 28]
 return %11
 fund teilen 4
-3.4008e-6 teilen 4
-3.4143e-6 teilen 4; ausrollen 16
-4.4549e-6
-4.6939e-6 teilen 2; ausrollen 16
-4.7071e-6 teilen 2
+2.5475e-6 teilen 4
+2.5642e-6 teilen 4; ausrollen 16
+3.4505e-6
+3.5242e-6 teilen 2
+3.5343e-6 teilen 2; ausrollen 16
 
 aufgabe
 %0 = input 0 : f32[28]
@@ -3170,12 +3170,12 @@ aufgabe
 %49 = expand %48 : f32[1, 672, 7, 7]
 %50 = mul %49, %23 : f32[1, 672, 7, 7]
 return %50
-fund threads 128
-5.1987e-6 threads 128
-5.2667e-6
-5.3872e-6 threads 512
-5.5104e-6 block 1:2,2:1,3:7
-6.4968e-6 threads 512; threads 1024
+fund
+3.8830e-6
+4.0663e-6 threads 512
+4.0667e-6 threads 128
+4.3050e-6 block 1:2,2:1,3:7
+4.7969e-6 threads 512; threads 1024
 
 aufgabe
 %0 = input 0 : f32[192, 672, 1, 1]
@@ -3198,12 +3198,12 @@ aufgabe
 %17 = expand %16 : f32[1, 192, 7, 7]
 %18 = add %14, %17 : f32[1, 192, 7, 7]
 return %18
-fund kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-2.3656e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-2.3711e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
-2.4506e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-3.4207e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-3.5292e-5
+fund kachel 16x8; gruppe 2x1; gruppe 4x1
+1.5357e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
+1.5473e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+1.5937e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+2.2433e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+2.3111e-5
 
 aufgabe
 # Rand steht schon
@@ -3238,11 +3238,11 @@ aufgabe
 %28 = pad lo=[0, 2, 2, 0] hi=[0, 2, 2, 0] value=0.0 %27 : f32[1, 11, 11, 1152]
 return %28
 fund gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-2.2792e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-2.3497e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 2x4; gruppe 2x8
-2.4010e-5 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8; gruppe 1x16
-2.4657e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4; kachel 16x8
-2.8250e-5
+1.7327e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+1.7940e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 2x4; gruppe 2x8
+1.8451e-5 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8; gruppe 1x16
+1.8663e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4; kachel 16x8
+2.1515e-5
 
 aufgabe
 %0 = input 0 : f32[1152, 1, 5, 5]
@@ -3250,12 +3250,12 @@ aufgabe
 %2 = permute perm=[0, 3, 1, 2] %1 : f32[1, 1152, 11, 11]
 %3 = conv2d stride=[1, 1] dilation=[1, 1] groups=1152 %2, %0 : f32[1, 1152, 7, 7]
 return %3
-fund block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 64; block 3:7,1:20,4:7; block 3:7,4:7,1:20
-9.8199e-6 block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 64; block 3:7,1:20,4:7; block 3:7,4:7,1:20
-9.8281e-6 block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 64; block 3:7,1:20,4:7; block 3:7,4:7,1:20; block 4:7,3:7,1:20
-1.1250e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 16; block 3:7,1:20,4:7; block 3:7,4:7,1:20; block 4:7,3:7,1:20
-1.1305e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 16; block 3:7,1:20,4:7; block 3:7,4:7,1:20
-2.4661e-5
+fund block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 64; block 3:7,1:20,4:7; block 3:7,4:7,1:20; block 4:7,3:7,1:20
+1.1959e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 64; block 3:7,1:20,4:7; block 3:7,4:7,1:20; block 4:7,3:7,1:20
+1.1976e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 64; block 3:7,1:20,4:7; block 3:7,4:7,1:20
+1.3690e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 16; block 3:7,1:20,4:7; block 3:7,4:7,1:20; block 4:7,3:7,1:20
+1.3775e-5 block 3:7,1:5,4:7; block 3:7,1:10,4:7; ausrollen 16; block 3:7,1:20,4:7; block 3:7,4:7,1:20
+3.0057e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -3279,12 +3279,12 @@ aufgabe
 %18 = mul %13, %17 : f32[1, 1152, 7, 7]
 %19 = reduce.sum axes=[2, 3] %18 : f32[1, 1152]
 return %19
-fund threads 512; ausrollen 16
-5.3750e-6 threads 512; ausrollen 16
-5.5000e-6 threads 512; threads 1024
-5.5005e-6 threads 512; ausrollen 16; threads 1024
-5.5168e-6 threads 512
-5.9259e-6
+fund threads 512; threads 1024
+5.2966e-6 threads 512; threads 1024
+5.3490e-6 threads 512; ausrollen 16
+5.3728e-6 threads 512
+5.3772e-6 threads 512; ausrollen 16; threads 1024
+5.6806e-6
 
 aufgabe
 %0 = input 0 : f32[48, 1152, 1, 1]
@@ -3301,11 +3301,11 @@ aufgabe
 %11 = matmul %8, %10 : f32[1, 48]
 return %11
 fund teilen 4; ausrollen 16
-1.5410e-6 teilen 4; ausrollen 16
-1.5920e-6 teilen 4
-2.0426e-6 teilen 8; ausrollen 16
-3.4024e-6 teilen 2
-6.0353e-6
+2.7389e-6 teilen 4; ausrollen 16
+2.7770e-6 teilen 4
+3.5031e-6 teilen 8; ausrollen 16
+6.2516e-6 teilen 2
+1.1033e-5
 
 aufgabe
 %0 = input 0 : f32[48]
@@ -3361,11 +3361,11 @@ aufgabe
 %50 = mul %49, %21 : f32[1, 1152, 7, 7]
 return %50
 fund
-1.8625e-5
-2.5084e-5 spuren aus; threads 128; threads 64; threads 32
-2.5128e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7
-2.5234e-5 spuren aus; threads 128; threads 64
-2.5646e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7; block 1:80,2:1,3:7
+8.8670e-6
+1.2158e-5 spuren aus; threads 128; threads 64; threads 32
+1.2320e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7
+1.2364e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7; block 1:80,2:1,3:7
+1.2371e-5 spuren aus; threads 128; threads 64
 
 aufgabe
 %0 = input 0 : f32[192, 1152, 1, 1]
@@ -3393,11 +3393,11 @@ aufgabe
 %22 = add %21, %3 : f32[1, 192, 7, 7]
 return %22
 fund kachel 16x8; gruppe 2x1; gruppe 4x1
-3.2490e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
-3.3580e-5 kachel 16x8; gruppe 2x1
-3.4994e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-4.4758e-5 kachel 16x8; gruppe 1x2
-4.8052e-5
+5.2292e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
+5.4018e-5 kachel 16x8; gruppe 2x1
+5.7367e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+7.2931e-5 kachel 16x8; gruppe 1x2
+7.8708e-5
 
 aufgabe
 # Rand steht schon
@@ -3432,11 +3432,11 @@ aufgabe
 %28 = pad lo=[0, 2, 2, 0] hi=[0, 2, 2, 0] value=0.0 %27 : f32[1, 11, 11, 1152]
 return %28
 fund gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-1.3915e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-1.4443e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 2x4; gruppe 2x8
-1.4819e-5 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8; gruppe 1x16
-1.5009e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4; kachel 16x8
-1.7307e-5
+2.2982e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+2.3657e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 2x4; gruppe 2x8
+2.4019e-5 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8; gruppe 1x16
+2.4750e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4; kachel 16x8
+2.8188e-5
 
 aufgabe
 %0 = input 0 : f32[48, 1152, 1, 1]
@@ -3453,11 +3453,11 @@ aufgabe
 %11 = matmul %8, %10 : f32[1, 48]
 return %11
 fund teilen 4; ausrollen 16
-2.9885e-6 teilen 4; ausrollen 16
-3.0271e-6 teilen 4
-3.8299e-6 teilen 8; ausrollen 16
-6.8175e-6 teilen 2
-1.2420e-5
+1.5347e-6 teilen 4; ausrollen 16
+1.5809e-6 teilen 4
+2.0344e-6 teilen 8; ausrollen 16
+3.3971e-6 teilen 2
+5.9120e-6
 
 aufgabe
 %0 = input 0 : f32[48]
@@ -3513,11 +3513,11 @@ aufgabe
 %50 = mul %49, %23 : f32[1, 1152, 7, 7]
 return %50
 fund
-7.3712e-6
-9.8093e-6 spuren aus; threads 128; threads 64; threads 32
-9.9250e-6 spuren aus; threads 128; threads 64
-1.0007e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7
-1.0032e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7; block 1:80,2:1,3:7
+1.1813e-5
+1.5928e-5 spuren aus; threads 128; threads 64; threads 32
+1.6107e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7
+1.6199e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7; block 1:80,2:1,3:7
+1.6377e-5 spuren aus; threads 128; threads 64
 
 aufgabe
 # Rand steht schon
@@ -3552,11 +3552,11 @@ aufgabe
 %28 = pad lo=[0, 1, 1, 0] hi=[0, 1, 1, 0] value=0.0 %27 : f32[1, 9, 9, 1152]
 return %28
 fund gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-1.7375e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-1.7887e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 2x4; gruppe 2x8
-1.8446e-5 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8; gruppe 1x16
-1.8750e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4; kachel 16x8
-2.1650e-5
+3.5564e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+3.7776e-5 gruppe 2x1; kachel 16x8; gruppe 2x2; gruppe 2x4; gruppe 2x8
+3.9030e-5 gruppe 1x2; kachel 16x8; gruppe 1x4; gruppe 1x8; gruppe 1x16
+3.9116e-5 gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4; kachel 16x8
+4.5392e-5
 
 aufgabe
 %0 = input 0 : f32[1152, 1, 3, 3]
@@ -3584,11 +3584,11 @@ aufgabe
 %22 = reduce.sum axes=[2, 3] %21 : f32[1, 1152]
 return %22
 fund ausrollen 64; threads 128; threads 64; threads 32
-9.0536e-6 ausrollen 64; threads 128; threads 64; threads 32
-9.5382e-6 ausrollen 64; threads 128; threads 64
-1.2189e-5 spuren an; threads 512
-1.2216e-5 spuren an; threads 512; threads 1024
-2.0179e-5
+2.4278e-5 ausrollen 64; threads 128; threads 64; threads 32
+2.5993e-5 ausrollen 64; threads 128; threads 64
+3.1277e-5 spuren an; threads 512; threads 1024
+3.1506e-5 spuren an; threads 512
+5.1604e-5
 
 aufgabe
 %0 = input 0 : f32[1152, 1, 3, 3]
@@ -3647,11 +3647,11 @@ aufgabe
 %53 = mul %52, %26 : f32[1, 1152, 7, 7]
 return %53
 fund
-1.8233e-5
-2.8286e-5 spuren aus; threads 128; ausrollen 16; threads 64
-2.8345e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7; ausrollen 16
-2.8393e-5 spuren aus; threads 128; ausrollen 4; threads 64
-2.8552e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7; ausrollen 4
+3.7562e-5
+6.1875e-5 spuren aus; threads 128; ausrollen 4; threads 64
+6.1966e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7; ausrollen 4
+6.4357e-5 spuren aus; block 1:10,2:3,3:7; block 1:20,2:1,3:7; block 1:40,2:1,3:7; ausrollen 16
+6.5792e-5 spuren aus; threads 128; ausrollen 16; threads 64
 
 aufgabe
 %0 = input 0 : f32[320, 1152, 1, 1]
@@ -3675,11 +3675,11 @@ aufgabe
 %18 = add %14, %17 : f32[1, 320, 7, 7]
 return %18
 fund kachel 16x8; gruppe 2x1; gruppe 4x1
-5.4490e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
-5.6714e-5 kachel 16x8; gruppe 2x1
-5.8578e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-7.6728e-5 kachel 16x8; gruppe 1x2
-8.2847e-5
+3.3367e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
+3.4458e-5 kachel 16x8; gruppe 2x1
+3.5705e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+4.6708e-5 kachel 16x8; gruppe 1x2
+5.0198e-5
 
 aufgabe
 %0 = input 0 : f32[1280, 320, 1, 1]
@@ -3691,11 +3691,11 @@ aufgabe
 %6 = matmul %3, %5 : f32[49, 1280]
 return %6
 fund kachel 16x8; gruppe 2x1; gruppe 2x2
-5.2288e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-5.2912e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-5.3586e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
-5.5867e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-6.5583e-5
+2.6832e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+2.7151e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+2.7653e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
+2.9080e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+3.4313e-5
 
 aufgabe
 %0 = const 1.0 : f32[]
@@ -3722,11 +3722,11 @@ aufgabe
 %21 = reduce.sum axes=[2, 3] %20 : f32[1, 1280]
 return %21
 fund threads 128; threads 64; threads 32
-2.4355e-6 threads 128; threads 64; threads 32
-2.4669e-6 threads 128; threads 64; threads 32; ausrollen 16
-2.8393e-6
-3.1985e-6 threads 128; threads 64; ausrollen 64; threads 32
-3.2321e-6 threads 128; threads 64; ausrollen 64
+4.8048e-6 threads 128; threads 64; threads 32
+4.8715e-6 threads 128; threads 64; threads 32; ausrollen 16
+5.3024e-6
+5.9348e-6 threads 128; threads 64; ausrollen 64; threads 32
+5.9846e-6 threads 128; threads 64; ausrollen 64
 
 aufgabe
 %0 = input 0 : f32[1000, 1280]
@@ -3744,11 +3744,11 @@ aufgabe
 %12 = add %10, %11 : f32[1, 1000]
 return %12
 fund threads 128; threads 64
-1.4046e-5 threads 128; threads 64
-1.4063e-5 teilen 4; ausrollen 16
-1.4142e-5 threads 128
-1.4681e-5 teilen 2
-1.4966e-5
+1.7269e-5 threads 128; threads 64
+1.7329e-5 teilen 4; ausrollen 16
+1.7504e-5 threads 128
+1.8105e-5 teilen 2
+1.8440e-5
 
 aufgabe
 %0 = input 0 : i64[1, 128]
@@ -3759,12 +3759,12 @@ aufgabe
 %5 = gather axis=0 %2, %4 : f32[1, 128, 768]
 %6 = add %3, %5 : f32[1, 128, 768]
 return %6
-fund block 1:2,2:256; block 1:4,2:256; block 2:256,1:4; block 2:128,1:8
-1.0556e-5 block 1:2,2:256; block 1:4,2:256; block 2:256,1:4; block 2:128,1:8
-1.0785e-5 block 1:2,2:256; block 1:4,2:256; block 1:8,2:128; block 1:16,2:64; block 1:32,2:32
-1.0894e-5 block 1:2,2:256; block 1:4,2:256; block 2:256,1:4
-1.1789e-5
-1.2830e-5 block 1:2,2:256; block 1:4,2:256; block 2:256,1:4; block 2:128,1:8; block 2:64,1:16
+fund block 1:2,2:256; block 1:4,2:256; block 2:256,1:4
+1.0923e-5 block 1:2,2:256; block 1:4,2:256; block 2:256,1:4
+1.0963e-5 block 1:2,2:256; block 1:4,2:256; block 1:8,2:128; block 1:16,2:64; block 1:32,2:32
+1.1033e-5 block 1:2,2:256; block 1:4,2:256; block 2:256,1:4; block 2:128,1:8
+1.1245e-5
+1.2322e-5 block 1:2,2:256; block 1:4,2:256; block 2:256,1:4; block 2:128,1:8; block 2:64,1:16
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -3801,11 +3801,11 @@ aufgabe
 %31 = add %28, %30 : f32[1, 128, 768]
 return %31
 fund teilen 4; ausrollen 16
-1.0547e-5 teilen 4; ausrollen 16
-1.1581e-5 teilen 4
-1.2842e-5 teilen 2; ausrollen 16
-1.2912e-5 teilen 2
-2.0375e-5
+1.0612e-5 teilen 4; ausrollen 16
+1.1028e-5 teilen 4
+1.4298e-5 teilen 2; ausrollen 16
+1.4788e-5 teilen 2
+2.1181e-5
 
 aufgabe
 %0 = input 0 : f32[2304]
@@ -3818,11 +3818,11 @@ aufgabe
 %7 = add %4, %6 : f32[128, 2304]
 return %7
 fund kachel 16x16; gruppe 2x1; gruppe 4x1
-1.1006e-4 kachel 16x16; gruppe 2x1; gruppe 4x1
-1.1375e-4 kachel 16x8; gruppe 2x1; gruppe 2x2
-1.1381e-4
-1.1441e-4 kachel 16x8; gruppe 1x2; gruppe 1x4
-1.6637e-4 kachel 16x8; gruppe 2x1; gruppe 4x1
+1.3875e-4 kachel 16x16; gruppe 2x1; gruppe 4x1
+1.4338e-4 kachel 16x8; gruppe 1x2; gruppe 1x4
+1.4412e-4 kachel 16x8; gruppe 2x1; gruppe 2x2
+1.4417e-4
+2.0881e-4 kachel 16x8; gruppe 2x1; gruppe 4x1
 
 aufgabe
 %0 = input 0 : f32[128, 2304]
@@ -3837,11 +3837,11 @@ aufgabe
 %9 = matmul %7, %8 : f32[1, 12, 128, 128]
 return %9
 fund kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8
-2.7667e-5 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8
-2.7846e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
-2.7964e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-2.8155e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
-3.3071e-5
+8.3234e-6 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8
+8.3586e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+8.3843e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
+8.4166e-6 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
+9.9338e-6
 
 aufgabe
 %0 = input 0 : f32[1, 12, 128, 128]
@@ -3862,11 +3862,11 @@ aufgabe
 %15 = div %11, %14 : f32[1, 12, 128, 128]
 return %15
 fund ausrollen 4; threads 128
-3.1356e-6 ausrollen 4; threads 128
-3.2862e-6 ausrollen 4
-3.4486e-6 ausrollen 4; threads 512
-3.5937e-6
-3.6863e-6 ausrollen 4; threads 512; threads 1024
+4.5177e-6 ausrollen 4; threads 128
+4.7280e-6 ausrollen 4
+4.7542e-6
+4.8292e-6 ausrollen 4; threads 512
+5.1497e-6 ausrollen 4; threads 512; threads 1024
 
 aufgabe
 # Rand steht schon
@@ -3882,11 +3882,11 @@ aufgabe
 %9 = reshape %8 : f32[128, 768]
 return %9
 fund kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
-1.0918e-5 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
-1.1023e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-1.1105e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.3542e-5
-1.4153e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+8.5554e-6 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
+8.6384e-6 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+8.6709e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+1.0618e-5
+1.0942e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
 
 aufgabe
 %0 = input 0 : f32[768, 768]
@@ -3894,11 +3894,11 @@ aufgabe
 %2 = matmul %1, %0 : f32[128, 768]
 return %2
 fund kachel 16x8; gruppe 1x2; gruppe 1x4
-5.2350e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
-5.2941e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
-5.3563e-5
-6.3919e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
-6.9211e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
+4.1800e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+4.2271e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+4.4483e-5
+4.9734e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+5.3745e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -3942,11 +3942,11 @@ aufgabe
 %38 = add %35, %37 : f32[1, 128, 768]
 return %38
 fund teilen 4; ausrollen 16
-5.6716e-6 teilen 4; ausrollen 16
-5.8980e-6 teilen 4
-6.6213e-6 teilen 2; ausrollen 16
-7.1345e-6 teilen 2
-1.0464e-5
+4.2491e-6 teilen 4; ausrollen 16
+4.3472e-6 teilen 4
+4.8556e-6 teilen 2; ausrollen 16
+5.2310e-6 teilen 2
+7.6952e-6
 
 aufgabe
 %0 = input 0 : f32[3072]
@@ -3981,11 +3981,11 @@ aufgabe
 %29 = mul %14, %28 : f32[1, 128, 3072]
 return %29
 fund
-9.2583e-5
-1.0502e-4 kachel 16x16
-1.0687e-4 kachel 16x8; gruppe 1x2
-1.3944e-4 kachel 16x8; gruppe 2x1
-1.7255e-4 kachel 16x8
+1.3710e-4
+1.5122e-4 kachel 16x16
+1.5203e-4 kachel 16x8; gruppe 1x2
+2.0396e-4 kachel 16x8; gruppe 2x1
+2.5187e-4 kachel 16x8
 
 aufgabe
 %0 = input 0 : f32[3072, 768]
@@ -3994,11 +3994,11 @@ aufgabe
 %3 = matmul %2, %0 : f32[128, 768]
 return %3
 fund kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.8675e-4 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.8857e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-1.9698e-4 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
-2.1337e-4
-2.4696e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+1.5013e-4 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+1.5324e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+1.5572e-4 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
+1.7110e-4
+1.9604e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4049,11 +4049,11 @@ aufgabe
 %45 = add %42, %44 : f32[1, 128, 768]
 return %45
 fund teilen 4; ausrollen 16
-3.4546e-6 teilen 4; ausrollen 16
-3.6858e-6 teilen 4
-3.7011e-6 teilen 2; ausrollen 16
-3.8188e-6 teilen 8; ausrollen 4
-6.0675e-6
+4.0320e-6 teilen 4; ausrollen 16
+4.2821e-6 teilen 4
+4.3679e-6 teilen 8; ausrollen 4
+4.3844e-6 teilen 2; ausrollen 16
+7.0461e-6
 
 aufgabe
 %0 = const 0.125 : f32[]
@@ -4074,11 +4074,11 @@ aufgabe
 %15 = div %11, %14 : f32[1, 12, 128, 128]
 return %15
 fund ausrollen 4; threads 128
-3.6337e-6 ausrollen 4; threads 128
-4.1825e-6 ausrollen 4
-4.4341e-6 ausrollen 4; threads 512; threads 1024
-4.4583e-6
-4.9210e-6 ausrollen 4; threads 512
+3.4240e-6 ausrollen 4; threads 128
+3.5309e-6 ausrollen 4; threads 512
+3.5933e-6 ausrollen 4
+3.5998e-6
+3.8845e-6 ausrollen 4; threads 512; threads 1024
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4136,11 +4136,11 @@ aufgabe
 %52 = add %49, %51 : f32[1, 128, 768]
 return %52
 fund teilen 4; ausrollen 16
-4.2924e-6 teilen 4; ausrollen 16
-4.4690e-6 teilen 2; ausrollen 16
-4.6728e-6 teilen 8; ausrollen 4
-6.1094e-6 teilen 16; ausrollen 4
-8.1641e-6
+4.3098e-6 teilen 4; ausrollen 16
+4.7411e-6 teilen 2; ausrollen 16
+4.8127e-6 teilen 8; ausrollen 4
+6.1749e-6 teilen 16; ausrollen 4
+8.1645e-6
 
 aufgabe
 %0 = input 0 : f32[3072]
@@ -4175,11 +4175,11 @@ aufgabe
 %29 = mul %21, %28 : f32[1, 128, 3072]
 return %29
 fund
-9.2625e-5
-1.0308e-4 kachel 16x16
-1.0334e-4 kachel 16x8; gruppe 1x2
-1.3669e-4 kachel 16x8; gruppe 2x1
-1.7428e-4 kachel 16x8
+1.0194e-4
+1.1149e-4 kachel 16x8; gruppe 1x2
+1.1250e-4 kachel 16x16
+1.4936e-4 kachel 16x8; gruppe 2x1
+1.8764e-4 kachel 16x8
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4244,11 +4244,11 @@ aufgabe
 %59 = add %56, %58 : f32[1, 128, 768]
 return %59
 fund teilen 4; ausrollen 16
-4.5417e-6 teilen 4; ausrollen 16
-4.7116e-6 teilen 8; ausrollen 4
-5.9592e-6 teilen 16
-5.9763e-6 teilen 16; ausrollen 4
-7.7887e-6
+4.7344e-6 teilen 4; ausrollen 16
+4.8856e-6 teilen 8; ausrollen 4
+6.0982e-6 teilen 16
+6.1029e-6 teilen 16; ausrollen 4
+7.9063e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4291,11 +4291,11 @@ aufgabe
 %37 = add %36, %30 : f32[1, 128, 768]
 return %37
 fund kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-7.5063e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-7.6178e-5 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
-8.4312e-5
-9.9994e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
-1.0419e-4 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+2.6241e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+2.6897e-5 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
+2.7714e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+3.0327e-5
+3.5306e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4332,11 +4332,11 @@ aufgabe
 %31 = add %28, %30 : f32[1, 128, 768]
 return %31
 fund teilen 4; ausrollen 16
-2.4296e-6 teilen 4; ausrollen 16
-2.5005e-6 teilen 4
-2.8916e-6 teilen 2
-3.0546e-6 teilen 2; ausrollen 16
-4.8611e-6
+2.4603e-6 teilen 4; ausrollen 16
+2.4775e-6 teilen 4
+2.8289e-6 teilen 2; ausrollen 16
+2.8438e-6 teilen 2
+4.2583e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4380,11 +4380,11 @@ aufgabe
 %38 = add %35, %37 : f32[1, 128, 768]
 return %38
 fund teilen 4; ausrollen 16
-3.6852e-6 teilen 4; ausrollen 16
-3.7617e-6 teilen 4
-4.2134e-6 teilen 2; ausrollen 16
-4.4833e-6 teilen 2
-6.5437e-6
+2.9720e-6 teilen 4; ausrollen 16
+3.0234e-6 teilen 4
+3.3662e-6 teilen 2; ausrollen 16
+3.6041e-6 teilen 2
+5.2250e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4435,11 +4435,11 @@ aufgabe
 %45 = add %42, %44 : f32[1, 128, 768]
 return %45
 fund teilen 4; ausrollen 16
-4.0355e-6 teilen 4; ausrollen 16
-4.2884e-6 teilen 4
-4.4185e-6 teilen 2; ausrollen 16
-4.4215e-6 teilen 8; ausrollen 4
-6.9226e-6
+3.4226e-6 teilen 4; ausrollen 16
+3.6619e-6 teilen 2; ausrollen 16
+3.6757e-6 teilen 4
+3.8375e-6 teilen 8; ausrollen 4
+5.9638e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4497,11 +4497,11 @@ aufgabe
 %52 = add %49, %51 : f32[1, 128, 768]
 return %52
 fund teilen 4; ausrollen 16
-4.5901e-6 teilen 4; ausrollen 16
-4.9104e-6 teilen 2; ausrollen 16
-5.1360e-6 teilen 8; ausrollen 4
-6.4833e-6 teilen 16; ausrollen 4
-8.4062e-6
+3.9697e-6 teilen 4; ausrollen 16
+4.2757e-6 teilen 8; ausrollen 4
+4.3442e-6 teilen 2; ausrollen 16
+5.5599e-6 teilen 16; ausrollen 4
+7.3250e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4566,11 +4566,11 @@ aufgabe
 %59 = add %56, %58 : f32[1, 128, 768]
 return %59
 fund teilen 4; ausrollen 16
-5.4300e-6 teilen 4; ausrollen 16
-5.6281e-6 teilen 8; ausrollen 4
-7.2058e-6 teilen 16
-7.2882e-6 teilen 16; ausrollen 4
-8.9853e-6
+4.5220e-6 teilen 4; ausrollen 16
+4.8294e-6 teilen 8; ausrollen 4
+5.9330e-6 teilen 16; ausrollen 4
+5.9427e-6 teilen 16
+7.5456e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4613,12 +4613,12 @@ aufgabe
 %37 = reshape %36 : f32[1, 128, 768]
 %38 = add %30, %37 : f32[1, 128, 768]
 return %38
-fund kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-1.6036e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-1.6057e-4 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
-1.6057e-4 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.7371e-4
-2.1280e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+fund kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+1.0863e-4 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+1.1075e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+1.1166e-4 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
+1.2756e-4
+1.5739e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4662,11 +4662,11 @@ aufgabe
 %38 = add %35, %37 : f32[1, 128, 768]
 return %38
 fund teilen 4; ausrollen 16
-2.9867e-6 teilen 4; ausrollen 16
-3.0249e-6 teilen 4
-3.4697e-6 teilen 2; ausrollen 16
-3.6027e-6 teilen 2
-5.9531e-6
+2.9594e-6 teilen 4; ausrollen 16
+3.0145e-6 teilen 4
+3.3335e-6 teilen 2; ausrollen 16
+3.6114e-6 teilen 2
+5.2213e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4717,11 +4717,11 @@ aufgabe
 %45 = add %42, %44 : f32[1, 128, 768]
 return %45
 fund teilen 4; ausrollen 16
-3.4531e-6 teilen 4; ausrollen 16
-3.6992e-6 teilen 4
-3.7679e-6 teilen 2; ausrollen 16
-3.8350e-6 teilen 8; ausrollen 4
-6.2132e-6
+3.4346e-6 teilen 4; ausrollen 16
+3.6932e-6 teilen 4
+3.7428e-6 teilen 2; ausrollen 16
+3.8414e-6 teilen 8; ausrollen 4
+6.0568e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4779,11 +4779,11 @@ aufgabe
 %52 = add %49, %51 : f32[1, 128, 768]
 return %52
 fund teilen 4; ausrollen 16
-3.9116e-6 teilen 4; ausrollen 16
-4.0833e-6 teilen 2; ausrollen 16
-4.2796e-6 teilen 8; ausrollen 4
-5.5904e-6 teilen 16; ausrollen 4
-7.3750e-6
+3.9106e-6 teilen 4; ausrollen 16
+4.2721e-6 teilen 8; ausrollen 4
+4.2794e-6 teilen 2; ausrollen 16
+5.5582e-6 teilen 16; ausrollen 4
+7.5555e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4848,11 +4848,11 @@ aufgabe
 %59 = add %56, %58 : f32[1, 128, 768]
 return %59
 fund teilen 4; ausrollen 16
-4.5521e-6 teilen 4; ausrollen 16
-4.7100e-6 teilen 8; ausrollen 4
-5.9242e-6 teilen 16
-5.9257e-6 teilen 16; ausrollen 4
-7.6528e-6
+4.5488e-6 teilen 4; ausrollen 16
+4.7737e-6 teilen 8; ausrollen 4
+5.9578e-6 teilen 16
+5.9629e-6 teilen 16; ausrollen 4
+7.8214e-6
 
 aufgabe
 %0 = input 0 : f32[50257, 768]
@@ -4862,23 +4862,23 @@ aufgabe
 %4 = matmul %3, %2 : f32[128, 50257]
 return %4
 fund kachel 32x16
-1.2610e-3 kachel 32x16
-1.3054e-3
-1.3542e-3 kachel 64x16; gruppe 1x2
-1.3868e-3 kachel 64x16
-1.4337e-3 kachel 64x16; gruppe 2x1
+1.2605e-3 kachel 32x16
+1.3021e-3
+1.3492e-3 kachel 64x16; gruppe 1x2
+1.3768e-3 kachel 64x16
+1.4333e-3 kachel 64x16; gruppe 2x1
 
 aufgabe
 %0 = input 0 : i64[1, 128]
 %1 = input 1 : f32[50280, 768]
 %2 = gather axis=0 %1, %0 : f32[1, 128, 768]
 return %2
-fund threads 512; threads 1024; block 1:2,2:384
-7.7273e-6 threads 512; threads 1024; block 1:2,2:384
-8.2503e-6 block 1:2,2:256; block 1:4,2:256; block 2:256,1:4
-8.3891e-6 block 1:2,2:256; block 1:4,2:256; block 1:8,2:128
-1.0275e-5 block 1:2,2:256; block 1:4,2:256
-1.2812e-5
+fund block 1:2,2:256; block 1:4,2:256; block 1:8,2:128
+1.9132e-6 block 1:2,2:256; block 1:4,2:256; block 1:8,2:128
+1.9610e-6 block 1:2,2:256; block 1:4,2:256; block 2:256,1:4
+1.9653e-6 block 1:2,2:256; block 1:4,2:256
+2.0938e-6 threads 512; threads 1024; block 1:2,2:384
+2.3936e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -4906,11 +4906,11 @@ aufgabe
 %22 = mul %21, %19 : f32[1, 128, 768]
 return %22
 fund teilen 4; ausrollen 16
-8.7750e-6 teilen 4; ausrollen 16
-8.8772e-6 teilen 4
-1.1165e-5 teilen 2
-1.1284e-5 teilen 2; ausrollen 16
-1.8700e-5
+2.3511e-6 teilen 4; ausrollen 16
+2.3809e-6 teilen 4
+2.8417e-6 teilen 2; ausrollen 16
+2.8640e-6 teilen 2
+4.5846e-6
 
 aufgabe
 %0 = input 0 : f32[3072, 768]
@@ -4919,12 +4919,12 @@ aufgabe
 %3 = reshape %1 : f32[128, 768]
 %4 = matmul %3, %2 : f32[128, 3072]
 return %4
-fund kachel 16x8; gruppe 1x2; gruppe 1x4
-1.1600e-4 kachel 16x8; gruppe 1x2; gruppe 1x4
-1.1706e-4
-1.2000e-4 kachel 16x8; gruppe 2x1; gruppe 2x2
-1.4559e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
-1.5051e-4 kachel 16x8; gruppe 2x1; gruppe 4x1
+fund
+8.9847e-5
+9.0236e-5 kachel 16x8; gruppe 1x2; gruppe 1x4
+9.1292e-5 kachel 16x8; gruppe 2x1; gruppe 2x2
+1.1454e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+1.1621e-4 kachel 16x8; gruppe 2x1; gruppe 4x1
 
 aufgabe
 %0 = input 0 : f32[1536, 1, 4]
@@ -4957,11 +4957,11 @@ aufgabe
 %27 = mul %21, %26 : f32[1, 1536, 128]
 return %27
 fund block 2:128,1:2; block 2:128,1:4; block 2:64,1:8; ausrollen 4
-3.7434e-6 block 2:128,1:2; block 2:128,1:4; block 2:64,1:8; ausrollen 4
-3.8107e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8
-3.8130e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; ausrollen 4
-3.8600e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; ausrollen 4; block 2:64,1:16
-7.0313e-6
+3.4167e-6 block 2:128,1:2; block 2:128,1:4; block 2:64,1:8; ausrollen 4
+3.4790e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; ausrollen 4
+3.4811e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8
+3.5048e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; ausrollen 4; block 2:64,1:16
+6.3586e-6
 
 aufgabe
 %0 = input 0 : f32[80, 1536]
@@ -4972,11 +4972,11 @@ aufgabe
 %5 = matmul %2, %4 : f32[1, 128, 80]
 return %5
 fund kachel 16x8
-1.2950e-5 kachel 16x8
-1.3573e-5 kachel 16x8; gruppe 1x2
-1.3617e-5 kachel 16x8; gruppe 2x1
-1.5150e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
-1.7450e-5
+1.2656e-5 kachel 16x8
+1.3281e-5 kachel 16x8; gruppe 2x1
+1.3308e-5 kachel 16x8; gruppe 1x2
+1.4806e-5 kachel 16x8; gruppe 2x1; gruppe 4x1
+1.6987e-5
 
 aufgabe
 %0 = input 0 : f32[1536, 48]
@@ -4988,12 +4988,12 @@ aufgabe
 %6 = reshape %4 : f32[128, 48]
 %7 = matmul %6, %5 : f32[128, 1536]
 return %7
-fund
-7.1538e-6
-7.2217e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
-7.2594e-6 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
-7.3174e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
-7.5128e-6 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8
+fund kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
+5.4556e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1; gruppe 8x2
+5.4886e-6 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4; gruppe 2x8
+5.5083e-6 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8; gruppe 1x16
+5.5091e-6 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2; gruppe 4x4
+5.5117e-6
 
 aufgabe
 %0 = input 0 : f32[1536]
@@ -5028,11 +5028,11 @@ aufgabe
 %29 = select %28, %11, %24 : f32[1, 1536, 128]
 return %29
 fund block 2:128,1:2; block 2:128,1:4
-3.6990e-6 block 2:128,1:2; block 2:128,1:4
-3.8613e-6 threads 512; block 1:8,2:128
-5.3787e-6 block 2:128,1:2; block 2:64,1:2
-5.5555e-6
-5.5574e-6 block 2:128,1:2
+3.6936e-6 block 2:128,1:2; block 2:128,1:4
+3.8649e-6 threads 512; block 1:8,2:128
+5.3672e-6 block 2:128,1:2; block 2:64,1:2
+5.5530e-6
+5.5665e-6 block 2:128,1:2
 
 aufgabe
 %0 = input 0 : f32[1536, 16]
@@ -5050,11 +5050,11 @@ aufgabe
 %12 = mul %10, %11 : f32[64, 1, 1536, 16]
 return %12
 fund block 0:2,2:16,3:16; block 2:16,0:2,3:16
-1.5459e-5 block 0:2,2:16,3:16; block 2:16,0:2,3:16
-1.5865e-5 block 0:2,2:16,3:16; block 2:16,0:2,3:16; block 2:8,0:4,3:16
-1.7572e-5 block 0:2,2:16,3:16; block 2:16,0:2,3:16; block 2:16,0:4,3:16
-1.9154e-5 block 0:2,2:16,3:16; block 2:16,0:2,3:16; block 2:16,0:4,3:16; block 2:8,0:8,3:16
-2.1448e-5
+1.5455e-5 block 0:2,2:16,3:16; block 2:16,0:2,3:16
+1.5888e-5 block 0:2,2:16,3:16; block 2:16,0:2,3:16; block 2:8,0:4,3:16
+1.7545e-5 block 0:2,2:16,3:16; block 2:16,0:2,3:16; block 2:16,0:4,3:16
+1.9114e-5 block 0:2,2:16,3:16; block 2:16,0:2,3:16; block 2:16,0:4,3:16; block 2:8,0:8,3:16
+2.1444e-5
 
 aufgabe
 %0 = input 0 : f32[1, 1536, 128]
@@ -5089,12 +5089,12 @@ aufgabe
 %29 = mul %27, %26 : f32[64, 1, 1536, 16]
 %30 = add %29, %28 : f32[64, 1, 1536, 16]
 return %30
-fund block 0:2,2:16,3:16; block 0:4,2:16,3:16; block 0:8,2:8,3:16
-1.8708e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16; block 0:8,2:8,3:16
-1.8737e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16
-1.9102e-5 block 0:2,2:16,3:16
-1.9575e-5 block 0:2,2:16,3:16; block 0:2,2:32,3:16
-2.4820e-5
+fund block 0:2,2:16,3:16; block 0:4,2:16,3:16
+1.8552e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16
+1.8577e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16; block 0:8,2:8,3:16
+1.8807e-5 block 0:2,2:16,3:16
+1.9451e-5 block 0:2,2:16,3:16; block 0:2,2:32,3:16
+2.4986e-5
 
 aufgabe
 %0 = input 0 : f32[64, 1, 1536, 16]
@@ -5102,12 +5102,12 @@ aufgabe
 %2 = slice start=[1, 0, 0, 0] len=[32, 1, 1536, 16] step=[2, 1, 1, 1] %0 : f32[32, 1, 1536, 16]
 %3 = mul %1, %2 : f32[32, 1, 1536, 16]
 return %3
-fund block 0:2,2:16,3:16; block 0:4,2:16,3:16
-1.8575e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16
-1.8625e-5
-1.8675e-5 block 0:2,2:16,3:16; block 0:2,2:32,3:16
-1.8710e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16; block 0:8,2:8,3:16
-1.8737e-5 threads 512; threads 1024
+fund block 0:2,2:16,3:16; block 0:2,2:32,3:16
+1.8763e-5 block 0:2,2:16,3:16; block 0:2,2:32,3:16
+1.8774e-5
+1.8786e-5 threads 512; threads 1024
+1.8821e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16; block 0:8,2:8,3:16
+1.8861e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16
 
 aufgabe
 %0 = input 0 : f32[64, 1, 1536, 16]
@@ -5118,12 +5118,12 @@ aufgabe
 %5 = mul %3, %2 : f32[32, 1, 1536, 16]
 %6 = add %5, %4 : f32[32, 1, 1536, 16]
 return %6
-fund block 0:2,2:16,3:16; block 0:4,2:16,3:16
-2.4588e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16
-2.4667e-5 threads 512; block 0:2,2:32,3:16
-2.4785e-5 threads 512; threads 1024
-2.4839e-5
-2.5021e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16; block 0:8,2:8,3:16
+fund
+2.4547e-5
+2.4732e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16
+2.4744e-5 threads 512; threads 1024
+2.4838e-5 threads 512; block 0:2,2:32,3:16
+2.4909e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16; block 0:8,2:8,3:16
 
 aufgabe
 %0 = input 0 : f32[32, 1, 1536, 16]
@@ -5142,11 +5142,11 @@ aufgabe
 %13 = add %12, %11 : f32[8, 1, 1536, 16]
 return %13
 fund
-1.2672e-5
-1.2686e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16; block 0:8,2:8,3:16
-1.2690e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16
-1.2695e-5 threads 512; threads 1024
-1.2789e-5 threads 512; block 0:2,2:32,3:16
+1.2649e-5
+1.2688e-5 threads 512; threads 1024
+1.2730e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16
+1.2846e-5 block 0:2,2:16,3:16; block 0:4,2:16,3:16; block 0:8,2:8,3:16
+1.2887e-5 threads 512; block 0:2,2:32,3:16
 
 aufgabe
 %0 = input 0 : f32[32, 1, 1536, 16]
@@ -5203,11 +5203,11 @@ aufgabe
 %51 = select %50, %48, %47 : f32[2, 2, 1536, 16]
 return %51
 fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
-2.0937e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
-2.2944e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:16,3:16,1:2
-3.0508e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-3.1369e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
-6.0073e-5
+4.2659e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
+4.7378e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:16,3:16,1:2
+6.0830e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+6.1316e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
+1.1354e-5
 
 aufgabe
 %0 = input 0 : f32[32, 1, 1536, 16]
@@ -5241,11 +5241,11 @@ aufgabe
 %28 = select %27, %25, %24 : f32[4, 2, 1536, 16]
 return %28
 fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:8,1:2,3:16; block 0:4,2:4,1:2,3:16; block 2:4,0:4,1:2,3:16
-1.4705e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:8,1:2,3:16; block 0:4,2:4,1:2,3:16; block 2:4,0:4,1:2,3:16
-1.6205e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 2:8,0:4,1:2,3:16
-1.6213e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 2:8,0:4,1:2,3:16; block 2:8,0:4,3:16,1:2
-1.6473e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 0:4,2:8,3:16,1:2
-2.6630e-5
+2.9319e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:8,1:2,3:16; block 0:4,2:4,1:2,3:16; block 2:4,0:4,1:2,3:16
+3.1366e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 2:8,0:4,1:2,3:16; block 2:8,0:4,3:16,1:2
+3.1569e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 2:8,0:4,1:2,3:16
+3.1822e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 0:4,2:8,3:16,1:2
+5.1205e-6
 
 aufgabe
 %0 = input 0 : f32[32, 1, 1536, 16]
@@ -5280,11 +5280,11 @@ aufgabe
 %29 = select %28, %26, %25 : f32[8, 2, 1536, 16]
 return %29
 fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
-2.3791e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
-2.4888e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:16,3:16,1:2
-2.6893e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-2.8245e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
-4.7323e-5
+9.0734e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
+9.2185e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:16,3:16,1:2
+9.2368e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+9.2402e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
+1.1444e-5
 
 aufgabe
 %0 = input 0 : f32[32, 1, 1536, 16]
@@ -5311,12 +5311,12 @@ aufgabe
 %21 = pad lo=[0, 1, 0, 0] hi=[0, 0, 0, 0] value=false %20 : bool[16, 2, 1536, 16]
 %22 = select %21, %19, %18 : f32[16, 2, 1536, 16]
 return %22
-fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-1.6717e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-1.6903e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16
-1.8221e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
-1.8301e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:32,1:2,3:16
-2.1000e-5
+fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+1.4875e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+1.4895e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:32,1:2,3:16
+1.4911e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16
+1.5015e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
+1.6333e-5
 
 aufgabe
 %0 = input 0 : f32[64, 1, 1536, 16]
@@ -5343,12 +5343,12 @@ aufgabe
 %21 = pad lo=[0, 1, 0, 0] hi=[0, 0, 0, 0] value=false %20 : bool[32, 2, 1536, 16]
 %22 = select %21, %19, %18 : f32[32, 2, 1536, 16]
 return %22
-fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-4.9621e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-5.0788e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16
-5.2610e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
-5.7021e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:32,1:2,3:16
-6.7062e-5
+fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+2.9827e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+2.9935e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
+2.9982e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16
+3.0250e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:32,1:2,3:16
+3.3450e-5
 
 aufgabe
 %0 = input 0 : f32[1, 1536, 128]
@@ -5412,11 +5412,11 @@ aufgabe
 %58 = matmul %56, %57 : f32[128, 1536, 1]
 return %58
 fund block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16; ausrollen 16
-7.6234e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16; ausrollen 16
-7.7269e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; ausrollen 16
-7.9878e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16
-8.1207e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16
-4.8187e-4
+1.8097e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16; ausrollen 16
+1.8098e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; ausrollen 16
+1.9758e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16
+2.0454e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16
+1.1069e-4
 
 aufgabe
 %0 = input 0 : f32[1536]
@@ -5449,11 +5449,11 @@ aufgabe
 %27 = mul %21, %26 : f32[1, 1536, 128]
 return %27
 fund block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; block 2:64,1:16
-3.3814e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; block 2:64,1:16
-3.5684e-6 block 1:4,2:64; block 1:8,2:32; block 1:16,2:16; block 1:32,2:16
-4.0667e-6 block 2:128,1:2; block 2:128,1:4; block 2:64,1:8
-4.2500e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8
-1.0188e-5
+3.6603e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; block 2:64,1:16
+3.8783e-6 block 1:4,2:64; block 1:8,2:32; block 1:16,2:16; block 1:32,2:16
+4.4365e-6 block 2:128,1:2; block 2:128,1:4; block 2:64,1:8
+4.5536e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8
+1.1333e-5
 
 aufgabe
 %0 = input 0 : f32[768, 1536]
@@ -5464,11 +5464,11 @@ aufgabe
 %5 = matmul %2, %4 : f32[1, 128, 768]
 return %5
 fund kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.0375e-4 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.0423e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-1.0450e-4 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
-1.1821e-4
-1.1988e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+7.4167e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+7.5043e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+7.5912e-5 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
+8.5473e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+8.5625e-5
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -5497,12 +5497,12 @@ aufgabe
 %23 = expand %22 : f32[1, 128, 768]
 %24 = mul %23, %21 : f32[1, 128, 768]
 return %24
-fund teilen 4; ausrollen 16
-2.2506e-6 teilen 4; ausrollen 16
-2.2711e-6 teilen 4
-2.7477e-6 teilen 2; ausrollen 16
-2.8542e-6 teilen 2
-4.2598e-6
+fund teilen 4
+2.7289e-6 teilen 4
+2.7412e-6 teilen 4; ausrollen 16
+3.4081e-6 teilen 2; ausrollen 16
+3.5335e-6 teilen 2
+5.3750e-6
 
 aufgabe
 %0 = input 0 : f32[1536, 1, 4]
@@ -5535,11 +5535,11 @@ aufgabe
 %27 = mul %22, %26 : f32[1, 1536, 128]
 return %27
 fund block 2:128,1:2; block 2:128,1:4; block 2:64,1:8; ausrollen 4
-5.0169e-6 block 2:128,1:2; block 2:128,1:4; block 2:64,1:8; ausrollen 4
-5.0563e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; ausrollen 4; block 2:64,1:16
-5.0747e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; ausrollen 4
-5.0858e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8
-9.4792e-6
+4.2740e-6 block 2:128,1:2; block 2:128,1:4; block 2:64,1:8; ausrollen 4
+4.3100e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; ausrollen 4
+4.3199e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8
+4.3257e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; ausrollen 4; block 2:64,1:16
+8.0199e-6
 
 aufgabe
 %0 = input 0 : f32[1536]
@@ -5574,11 +5574,11 @@ aufgabe
 %29 = select %28, %17, %27 : f32[1, 1536, 128]
 return %29
 fund block 2:128,1:2; block 2:128,1:4
-7.0933e-6 block 2:128,1:2; block 2:128,1:4
-7.2092e-6 threads 512; block 1:8,2:128
-1.0447e-5 block 2:128,1:2; block 2:64,1:2
-1.1087e-5 block 2:128,1:2
-1.1259e-5
+4.6083e-6 block 2:128,1:2; block 2:128,1:4
+4.7882e-6 threads 512; block 1:8,2:128
+6.7036e-6 block 2:128,1:2; block 2:64,1:2
+6.9915e-6 block 2:128,1:2
+7.0045e-6
 
 aufgabe
 %0 = const true : bool[]
@@ -5635,11 +5635,11 @@ aufgabe
 %51 = select %6, %50, %49 : f32[2, 2, 1536, 16]
 return %51
 fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
-2.0696e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
-2.2392e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:16,3:16,1:2
-3.0109e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-3.0176e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
-5.7278e-5
+5.2649e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
+5.8808e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:16,3:16,1:2
+7.5133e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+7.7208e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
+1.4194e-5
 
 aufgabe
 %0 = const true : bool[]
@@ -5673,11 +5673,11 @@ aufgabe
 %28 = select %5, %27, %26 : f32[4, 2, 1536, 16]
 return %28
 fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:8,1:2,3:16; block 0:4,2:4,1:2,3:16; block 2:4,0:4,1:2,3:16
-1.4181e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:8,1:2,3:16; block 0:4,2:4,1:2,3:16; block 2:4,0:4,1:2,3:16
-1.5192e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 2:8,0:4,1:2,3:16; block 2:8,0:4,3:16,1:2
-1.5413e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 2:8,0:4,1:2,3:16
-1.5651e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 0:4,2:8,3:16,1:2
-2.5521e-5
+4.6483e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:8,1:2,3:16; block 0:4,2:4,1:2,3:16; block 2:4,0:4,1:2,3:16
+4.9236e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 2:8,0:4,1:2,3:16; block 2:8,0:4,3:16,1:2
+5.0426e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 2:8,0:4,1:2,3:16
+5.0596e-6 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:2,2:16,1:2,3:16; block 0:4,2:8,1:2,3:16; block 0:4,2:8,3:16,1:2
+8.2569e-6
 
 aufgabe
 %0 = const true : bool[]
@@ -5712,11 +5712,11 @@ aufgabe
 %29 = select %5, %28, %27 : f32[8, 2, 1536, 16]
 return %29
 fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
-1.0685e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
-1.1219e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-1.1575e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:16,3:16,1:2
-1.1873e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
-1.9533e-5
+1.0639e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:8,3:16,1:2
+1.1098e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
+1.1391e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:2,2:16,3:16,1:2
+1.1767e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+1.9250e-5
 
 aufgabe
 %0 = const true : bool[]
@@ -5744,11 +5744,11 @@ aufgabe
 %22 = select %5, %21, %20 : f32[16, 2, 1536, 16]
 return %22
 fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-1.9502e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-2.0002e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16
-2.1737e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
-2.1939e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:32,1:2,3:16
-2.5875e-5
+2.4969e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
+2.5708e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16
+2.7766e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+2.7856e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:32,1:2,3:16
+3.3583e-5
 
 aufgabe
 %0 = const true : bool[]
@@ -5775,12 +5775,12 @@ aufgabe
 %21 = pad lo=[0, 1, 0, 0] hi=[0, 0, 0, 0] value=0.0 %10 : f32[32, 2, 1536, 16]
 %22 = select %5, %21, %20 : f32[32, 2, 1536, 16]
 return %22
-fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-4.2447e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
-4.3850e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16
-4.4972e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:32,1:2,3:16
-5.0875e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
-5.5813e-5
+fund block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16
+6.9603e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16
+7.2633e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2
+7.8802e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:16,3:16,1:2; block 0:1,2:32,3:16,1:2
+8.0271e-5 block 0:1,1:2,2:16,3:16; block 0:1,2:16,1:2,3:16; block 0:1,2:32,1:2,3:16
+9.5083e-5
 
 aufgabe
 %0 = const true : bool[]
@@ -5844,11 +5844,11 @@ aufgabe
 %58 = matmul %56, %57 : f32[128, 1536, 1]
 return %58
 fund block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16; ausrollen 16
-3.0761e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16; ausrollen 16
-3.1511e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; ausrollen 16
-3.3299e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16
-3.3930e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16
-2.0446e-4
+2.5092e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16; ausrollen 16
+2.5766e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; ausrollen 16
+2.7566e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16; block 0:16,1:16
+2.7703e-5 block 0:2,1:8; spuren aus; block 0:4,1:8; block 0:4,1:16; block 0:8,1:16
+1.6469e-4
 
 aufgabe
 %0 = input 0 : f32[1536]
@@ -5881,11 +5881,11 @@ aufgabe
 %27 = mul %21, %26 : f32[1, 1536, 128]
 return %27
 fund block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; block 2:64,1:16
-3.3854e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; block 2:64,1:16
-3.5516e-6 block 1:4,2:64; block 1:8,2:32; block 1:16,2:16; block 1:32,2:16
-4.0622e-6 block 2:128,1:2; block 2:128,1:4; block 2:64,1:8
-4.1853e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8
-1.0172e-5
+3.4491e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8; block 2:64,1:16
+3.5867e-6 block 1:4,2:64; block 1:8,2:32; block 1:16,2:16; block 1:32,2:16
+4.0964e-6 block 2:128,1:2; block 2:128,1:4; block 2:64,1:8
+4.2552e-6 block 2:128,1:2; block 2:128,1:4; block 2:128,1:8
+1.0156e-5
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -5917,11 +5917,11 @@ aufgabe
 %26 = mul %25, %23 : f32[1, 128, 768]
 return %26
 fund teilen 4
-4.1350e-6 teilen 4
-4.1514e-6 teilen 4; ausrollen 16
-5.4297e-6 teilen 2; ausrollen 16
-5.4555e-6 teilen 2
-8.3750e-6
+4.0159e-6 teilen 4
+4.0229e-6 teilen 4; ausrollen 16
+5.2015e-6 teilen 2
+5.2750e-6 teilen 2; ausrollen 16
+8.1366e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -5955,11 +5955,11 @@ aufgabe
 %28 = mul %27, %25 : f32[1, 128, 768]
 return %28
 fund teilen 4; ausrollen 16
-4.8839e-6 teilen 4; ausrollen 16
-5.0337e-6 teilen 4
-5.8036e-6 teilen 2
-5.8478e-6 teilen 2; ausrollen 16
-9.2470e-6
+4.6995e-6 teilen 4; ausrollen 16
+4.8053e-6 teilen 4
+5.3352e-6 teilen 2; ausrollen 16
+5.3616e-6 teilen 2
+8.4195e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -5995,11 +5995,11 @@ aufgabe
 %30 = mul %29, %27 : f32[1, 128, 768]
 return %30
 fund teilen 4; ausrollen 16
-5.8768e-6 teilen 4; ausrollen 16
-5.9528e-6 teilen 4
-6.4283e-6 teilen 2; ausrollen 16
-6.6925e-6 teilen 2
-1.0024e-5
+5.5191e-6 teilen 4; ausrollen 16
+5.6126e-6 teilen 4
+6.2944e-6 teilen 2; ausrollen 16
+6.5828e-6 teilen 2
+9.2500e-6
 
 aufgabe
 %0 = input 0 : f32[768, 1536]
@@ -6020,11 +6020,11 @@ aufgabe
 %15 = add %9, %14 : f32[1, 128, 768]
 return %15
 fund kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
-1.0608e-4 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
-1.0755e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
-1.0959e-4 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
-1.2325e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
-1.2425e-4
+9.6716e-5 kachel 16x8; gruppe 2x1; gruppe 2x2; gruppe 2x4
+9.7413e-5 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 4x2
+9.7759e-5 kachel 16x8; gruppe 1x2; gruppe 1x4; gruppe 1x8
+1.1071e-4 kachel 16x8; gruppe 2x1; gruppe 4x1; gruppe 8x1
+1.1344e-4
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -6052,11 +6052,11 @@ aufgabe
 %22 = mul %21, %19 : f32[1, 128, 768]
 return %22
 fund teilen 4; ausrollen 16
-2.1729e-6 teilen 4; ausrollen 16
-2.1792e-6 teilen 4
-2.4539e-6 teilen 2; ausrollen 16
-2.4732e-6 teilen 2
-3.9792e-6
+3.2375e-6 teilen 4; ausrollen 16
+3.2491e-6 teilen 4
+3.8348e-6 teilen 2; ausrollen 16
+3.8946e-6 teilen 2
+6.3646e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -6085,12 +6085,12 @@ aufgabe
 %23 = expand %22 : f32[1, 128, 768]
 %24 = mul %23, %21 : f32[1, 128, 768]
 return %24
-fund teilen 4; ausrollen 16
-2.2723e-6 teilen 4; ausrollen 16
-2.2789e-6 teilen 4
-2.7812e-6 teilen 2; ausrollen 16
-2.9012e-6 teilen 2
-4.2792e-6
+fund teilen 4
+2.2747e-6 teilen 4
+2.2770e-6 teilen 4; ausrollen 16
+2.7843e-6 teilen 2; ausrollen 16
+2.8725e-6 teilen 2
+4.2833e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -6121,12 +6121,12 @@ aufgabe
 %25 = expand %24 : f32[1, 128, 768]
 %26 = mul %25, %23 : f32[1, 128, 768]
 return %26
-fund teilen 4; ausrollen 16
-2.4525e-6 teilen 4; ausrollen 16
-2.4682e-6 teilen 4
-3.1289e-6 teilen 2
-3.1622e-6 teilen 2; ausrollen 16
-4.7207e-6
+fund teilen 4
+2.4686e-6 teilen 4
+2.4746e-6 teilen 4; ausrollen 16
+3.0952e-6 teilen 2
+3.1625e-6 teilen 2; ausrollen 16
+4.7021e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -6160,11 +6160,11 @@ aufgabe
 %28 = mul %27, %25 : f32[1, 128, 768]
 return %28
 fund teilen 4; ausrollen 16
-2.9662e-6 teilen 4; ausrollen 16
-3.0469e-6 teilen 4
-3.4602e-6 teilen 2; ausrollen 16
-3.4948e-6 teilen 2
-5.2950e-6
+3.0404e-6 teilen 4; ausrollen 16
+3.0635e-6 teilen 4
+3.4033e-6 teilen 2; ausrollen 16
+3.4035e-6 teilen 2
+5.2156e-6
 
 aufgabe
 %0 = input 0 : f32[768]
@@ -6200,11 +6200,11 @@ aufgabe
 %30 = mul %29, %27 : f32[1, 128, 768]
 return %30
 fund teilen 4; ausrollen 16
-3.8194e-6 teilen 4; ausrollen 16
-3.8633e-6 teilen 4
-4.2361e-6 teilen 2; ausrollen 16
-4.4000e-6 teilen 2
-6.5956e-6
+3.8159e-6 teilen 4; ausrollen 16
+3.8702e-6 teilen 4
+4.3484e-6 teilen 2; ausrollen 16
+4.5910e-6 teilen 2
+6.2761e-6
 
 aufgabe
 %0 = input 0 : f32[50280, 768]
@@ -6214,8 +6214,8 @@ aufgabe
 %4 = matmul %3, %2 : f32[128, 50280]
 return %4
 fund kachel 32x16
-1.2690e-3 kachel 32x16
-1.3074e-3
-1.3490e-3 kachel 64x16; gruppe 1x2
-1.3752e-3 kachel 64x16
-1.4190e-3 kachel 64x16; gruppe 2x1
+1.2644e-3 kachel 32x16
+1.3019e-3
+1.3455e-3 kachel 64x16; gruppe 1x2
+1.3660e-3 kachel 64x16
+1.4234e-3 kachel 64x16; gruppe 2x1

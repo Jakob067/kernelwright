@@ -29,6 +29,9 @@ MODELS = ("resnet50", "efficientnet_b0", "gpt2_124m", "mamba_130m")
 PROCESSES, ROUNDS, SAMPLE = 5, 12, 0.03
 # Frische Prozesse je System fuer die Zeit bis zum ersten Ergebnis.
 COLD = 3
+# Frische Prozesse fuer die Kernelzeiten, bei uns und bei Inductor. Nach fremder Last misst der erste
+# Prozess einzelne Kernel bis 2x zu langsam.
+KERNEL_RUNS = 7, 3
 # So viele Prozesse duerfen je Modell verworfen werden, weil der Strom gewechselt hat.
 DISCARDS = 3
 
@@ -55,7 +58,7 @@ SYSTEMS = {
     OURS: ({"backend": "kernelwright", "options": plans("learned")}, False),
     "kernelwright, messende Suche": ({"backend": "kernelwright", "options": plans("measured")}, False),
 }
-COLD_SYSTEMS = ("Inductor", "Inductor max-autotune", OURS)
+COLD_SYSTEMS = ("Inductor max-autotune", OURS)
 # Dasselbe Programm ein zweites Mal: So weit liegen zwei gleiche Systeme auseinander.
 AGAIN = "Rauschen: " + OURS
 
@@ -81,12 +84,28 @@ def plugged(run):
 
 
 # --- Prozesse, die messen
-def build(name, wanted):
-    """Modell je System und die Aufrufe dazu."""
+def resized(name, args, seed):
+    """Dieselbe Eingabe in einer zufaelligen Groesse nahe der urspruenglichen."""
+    import torch
+
+    from models import VISION
+    pick = random.Random(seed)
+    (x,) = args
+    if name in VISION:
+        return (torch.nn.functional.interpolate(x, size=(pick.randrange(200, 256), pick.randrange(200, 256))),)
+    # Ueber eine Achse geschnitten: Ein Ausschnitt aus (1, 256) behielte dessen Schrittweiten, und Dynamo
+    # uebersetzte beim naechsten Aufruf noch einmal.
+    return (x.repeat(1, 2).reshape(-1)[:pick.randrange(96, 256)].reshape(1, -1),)
+
+
+def build(name, wanted, seed=None):
+    """Modell je System und die Aufrufe dazu; mit `seed` in einer zufaelligen Groesse."""
     import torch
 
     from models import VISION, make
     model, args = make(name)
+    if seed is not None:
+        args = resized(name, args, seed)
     # Wechselnde Eingaben: ein Ergebnis, das nur einmal gerechnet wird, faellt beim Vergleich auf.
     inputs = [args, *(tuple(a.flip(-1) if i else a.roll(1, -1) for a in args) for i in range(2))]
     # Alle Systeme uebersetzen dieselbe Funktion. An der Grenze liefe der Rest still in Eager weiter.
@@ -106,12 +125,15 @@ def build(name, wanted):
     return model, inputs, out
 
 
-def cold(name, system):
-    """Zeit bis zum ersten Ergebnis in einem frischen Prozess, danach die naechsten Aufrufe."""
+def cold(name, system, seed=None):
+    """Zeit bis zum ersten Ergebnis in einem frischen Prozess, danach die naechsten Aufrufe.
+
+    Den Shader-Cache von macOS leert ein frischer Prozess nicht. Eine zufaellige Groesse umgeht ihn: Ihre
+    Kernel hat dieser Rechner noch nie uebersetzt."""
     import torch
 
     from models import tensor
-    _, _, runs = build(name, [system])
+    _, _, runs = build(name, [system], seed)
     run, x = runs[system]
     times = []
     with torch.no_grad():
@@ -123,6 +145,8 @@ def cold(name, system):
             run(*x[i % 3])
             torch.mps.synchronize()
             times.append(time.perf_counter() - start)
+            # Alle Eingaben sind gleich gross: Uebersetzt wird einmal, sonst stimmt der Vergleich nicht.
+            torch.compiler.set_stance("fail_on_recompile")
     print(json.dumps(times))
 
 
@@ -219,16 +243,26 @@ def search(files):
 
 
 def kernels(name, file):
-    """Zeit je Kernel bei uns und je Schritt bei Inductor."""
-    r = subprocess.run([KW, "times", file, "--db", RESULTS / "plans_learned.txt"], capture_output=True, text=True)
-    if r.returncode:
-        sys.exit(r.stderr)
-    ours = [line.split("\t") for line in r.stdout.splitlines()]
-    r = subprocess.run([sys.executable, ROOT / "bench/steps.py", name], capture_output=True, text=True)
-    if r.returncode:
-        sys.exit(r.stderr)
-    return {"kernelwright": [[int(n), float(a), float(b), *rest] for n, a, b, *rest in ours],
-            "Inductor": json.loads(r.stdout.splitlines()[-1])}
+    """Zeit je Kernel bei uns und je Schritt bei Inductor, Median ueber frische Prozesse."""
+    def repeat(times, *command):
+        done = [subprocess.run([*map(str, command)], capture_output=True, text=True) for _ in range(times)]
+        if bad := [r.stderr for r in done if r.returncode]:
+            sys.exit(bad[0][-3000:])
+        return [r.stdout.splitlines() for r in done]
+
+    ours = [[line.split("\t") for line in lines]
+            for lines in repeat(KERNEL_RUNS[0], KW, "times", file, "--db", RESULTS / "plans_learned.txt")]
+    theirs = [json.loads(lines[-1]) for lines in repeat(KERNEL_RUNS[1], sys.executable, ROOT / "bench/steps.py", name)]
+    middle = lambda rows, i: statistics.median(float(r[i]) for r in rows)
+    out = {"kernelwright": [], "Inductor": []}
+    for same in zip(*ours, strict=True):
+        starts, _, _, *rest = same[0]
+        assert all(r[0] == starts and r[3:] == rest for r in same), "andere Kernel je Prozess"
+        out["kernelwright"].append([int(starts), middle(same, 1), middle(same, 2), *rest])
+    for same in zip(*theirs, strict=True):
+        assert all(r[:3] == same[0][:3] for r in same), "andere Schritte je Prozess"
+        out["Inductor"].append([*same[0][:3], middle(same, 3)])
+    return out
 
 
 def main():
@@ -244,14 +278,15 @@ def main():
     say("Suche")
     out["suche"] = search(files)
     for name in MODELS:
-        out[name] = {"kalt": {s: [] for s in COLD_SYSTEMS}}
+        out[name] = {kind: {s: [] for s in COLD_SYSTEMS} for kind in ("kalt", "neu")}
         say(f"{name}: erste Aufrufe")
         for _ in range(COLD):
-            for system in random.sample(COLD_SYSTEMS, len(COLD_SYSTEMS)):
-                # Leerer Cache: sonst laedt Inductor, was ein frueherer Lauf kompiliert hat.
-                with tempfile.TemporaryDirectory() as folder:
-                    env = {"TORCHINDUCTOR_CACHE_DIR": folder}
-                    out[name]["kalt"][system].append(finish(child("cold", name, system, env=env)))
+            for kind, *seed in (("kalt",), ("neu", random.randrange(10**9))):
+                for system in random.sample(COLD_SYSTEMS, len(COLD_SYSTEMS)):
+                    # Leerer Cache: sonst laedt Inductor, was ein frueherer Lauf kompiliert hat.
+                    with tempfile.TemporaryDirectory() as folder:
+                        env = {"TORCHINDUCTOR_CACHE_DIR": folder}
+                        out[name][kind][system].append(finish(child("cold", name, system, *seed, env=env)))
         say(f"{name}: Laufzeit")
         good, bad = out[name]["laeufe"], out[name]["verworfen"] = [], []
         seed = 0
@@ -360,10 +395,19 @@ def table(out, name):
     print("  Rauschen {:.4f} ({:.4f}-{:.4f}), Taktprobe {:.3f} ms, {:.3f}-{:.3f}".format(
         pooled(noise), *interval(noise, pooled), *(f(x for r in runs for x in r["Taktprobe ms"]) for f in (statistics.median, min, max))))
     print(f"  Urteil: {verdict(out, name)[0]}")
-    for s, all_times in out[name]["kalt"].items():
-        first, second = (statistics.median(t[i] for t in all_times) for i in (0, 1))
-        settled = statistics.median(statistics.median(t[5:]) for t in all_times)
-        print(f"  {s:<47} erster Aufruf {first:>6.2f} s, zweiter {second * 1e3:>8.2f} ms, ab dem sechsten {settled * 1e3:>7.2f} ms")
+    late = {s: pooled([r["Latenz ms"][s] for r in runs]) for s in middle}
+    quick = min((s for s in late if s.startswith("Inductor")), key=late.get)
+    ratios = [[a / b for a, b in zip(r["Latenz ms"][quick], r["Latenz ms"][OURS])] for r in runs]
+    print("  Einzelner Aufruf: {:.3f}x ({:.3f}-{:.3f}) gegen '{}'".format(pooled(ratios), *interval(ratios, pooled), quick))
+    print(f"  Erster Aufruf, Median aus {COLD} Prozessen; in Klammern der zweite und ab dem sechsten")
+    for s in COLD_SYSTEMS:
+        parts = []
+        for kind in ("neu", "kalt"):
+            times = out[name][kind][s]
+            first, second = (statistics.median(t[i] for t in times) for i in (0, 1))
+            settled = statistics.median(statistics.median(t[5:]) for t in times)
+            parts.append(f"{first:>6.2f} s ({second * 1e3:.1f} und {settled * 1e3:.1f} ms)")
+        print(f"    {s:<32} nie uebersetzt {parts[0]:<28} System-Cache warm {parts[1]}")
     for kind in ("learned", "measured"):
         found = out["suche"][kind][name]
         print(f"  Suche {kind:<8} {found['Kernel']} Kernel, {found['Plaene']} Plaene, {found['s']:.1f} s")
@@ -453,8 +497,8 @@ if __name__ == "__main__":
                 table(data, m)
                 costly(data[m]["kernel"])
             sys.exit(not summary(data))
-        case ["cold", name, system]:
-            cold(name, system)
+        case ["cold", name, system, *seed]:
+            cold(name, system, *map(int, seed))
         case ["steady", name, seed]:
             steady(name, seed)
         case _:
