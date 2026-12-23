@@ -25,14 +25,14 @@ class Program:
     Speicher oder eine andere Version hat. PyTorch erhoeht die Version bei jeder In-place-Operation,
     nur nicht ueber `.data`; deshalb ist das eine Option und nicht der Standard."""
 
-    def __init__(self, gm, fixed=()):
+    def __init__(self, gm, fixed=(), skip=()):
         self.graph, self.results = to_graph(gm)
         with unset_fake_temporarily():
             self.constants = [c.to("mps") for c in self.graph.constants]
         self.fixed = list(fixed)
         inputs = sum(n.op == "placeholder" for n in gm.graph.nodes)
         always = range(inputs, inputs + len(self.constants))
-        self.executable = _native.Executable(self.graph, fixed=[*self.fixed, *always])
+        self.executable = _native.Executable(self.graph, fixed=[*self.fixed, *always], skip=list(skip))
         self.types = self.executable.outputs
         # Zustand der festen Eingaben bei der letzten Vorbereitung, als (Tensor, Version). Der Verweis
         # haelt den Speicher am Leben: gleiche Adresse heisst dann derselbe Speicher.
@@ -57,31 +57,29 @@ class Program:
         return [outputs[r] if type(r) is int else r[0] for r in self.results]
 
 
-def inference(gm, example_inputs, freezing=False):
+def inference(gm, example_inputs, freezing=False, skip=()):
     results = (n.meta["val"] for n in gm.graph.output_node().all_input_nodes)
     devices = {x.device.type for x in (*example_inputs, *results) if isinstance(x, torch.Tensor)}
     if devices - {"mps"}:
         raise Unsupported(f"Ein- oder Ausgaben auf {', '.join(sorted(devices))}; kernelwright rechnet nur auf mps")
     context = TracingContext.try_get()
     known = context.fw_metadata.static_input_indices if freezing and context and context.fw_metadata else []
-    return Program(gm, known)
+    return Program(gm, known, skip)
 
 
 def training(gm, example_inputs):
     raise Unsupported("kernelwright kann nur Inferenz: Aufruf in torch.no_grad() oder torch.inference_mode() setzen")
 
 
-BACKENDS = {freezing: aot_autograd(fw_compiler=training, decompositions=core_aten_decompositions,
-                                   inference_compiler=functools.partial(inference, freezing=freezing))
-            for freezing in (False, True)}
-
-
 def backend(gm, example_inputs, options=None):
-    """`options={"freezing": True}`: Parameter und Buffer des Modells gelten als `fixed`, siehe `Program`."""
+    """Optionen: `freezing` (True): Parameter und Buffer des Modells gelten als `fixed`, siehe `Program`.
+    `skip`: Namen von Passes, die ausfallen sollen, wie bei `kw --skip`."""
     options = dict(options or {})
-    compile = BACKENDS[bool(options.pop("freezing", False))]
+    chosen = {"freezing": bool(options.pop("freezing", False)), "skip": tuple(options.pop("skip", ()))}
     if options:
         raise ValueError(f"Optionen unbekannt: {', '.join(options)}")
+    compile = aot_autograd(fw_compiler=training, inference_compiler=functools.partial(inference, **chosen),
+                           decompositions=core_aten_decompositions)
     return compile(gm, example_inputs)
 
 

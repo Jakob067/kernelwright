@@ -106,3 +106,9 @@ NaN muss auf NaN treffen, Inf auf gleiches Inf. Elemente, deren Vergleich/Overfl
 **D42 Feste Eingaben: ein Programm hat vorbereitende Starts, die nur einmal laufen.** Der Verifier spielt zwei Läufe durch, der Interpreter und die GPU-Prüfung rechnen sie. Für Konstanten immer an, für Gewichte nur mit `options={"freezing": True}`: Änderungen erkennen wir an Speicher und Version, aber Schreiben über `.data` erhöht keine Version. In F bekommt Inductor `freezing` ebenfalls.
 
 **D43 Kernel mit geschätzt über 10 s werden abgelehnt (`TooSlow`).** Anlass: Vorbereitung zählte mit Kosten 0, dadurch war jede Doppelarbeit umsonst, und ein Kernel mit 10^22 Iterationen ging an die GPU. Metal brach ihn nicht ab; auch nach dem Ende des Prozesses blieb die GPU ausgelastet und 25- bis 60-mal langsamer. Vorbereitung zählt jetzt ein Tausendstel, und die Grenze gilt für jeden Kernel.
+
+**D44 Feste Kachelregel: groß, solange es genug Kacheln gibt.** 32x32 oder 16x32, wenn mindestens 400 Kacheln entstehen (etwa 20 je GPU-Kern) und höchstens ein Viertel über den Rand gerechnet wird, sonst 16x16 oder 8x16. Vorher zählte nur der Rand; bei 7x7 und 14x14 Bildpunkten war die GPU damit nicht ausgelastet. ResNet-18, Summe der Kernel: 1115 -> 980 us. Die Regel ist grob; sie ist die Vergleichsbasis für die Suche in D.
+
+**D45 Teilgraphen, die nur von Konstanten abhängen, rechnet PyTorch einmal beim Übersetzen auf der CPU** (Positionen, Masken), außerhalb des Fake-Modus. Im Fake-Modus würde Dynamo den Fehler schlucken und still in Eager weiterrechnen; die Tests verlangen deshalb genau einen Graphen.
+
+**D46 Speicherplan: Puffer nach Größe absteigend, jeweils an die kleinste passende Stelle im gemeinsamen Block.** Ideenquelle: Pisarchyk und Lee 2020, „Efficient Memory Management for Deep Neural Net Inference“. Vorbereitete Puffer und Puffer mit festem Rand behalten ihren Platz.

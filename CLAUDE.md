@@ -25,10 +25,12 @@ uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r tests
 crates/kw-python/build.sh                        # Python-Modul bauen, danach PYTHONPATH=crates/kw-python/python
 .venv/bin/python tests/test_torch.py Mapping     # ATen -> Graph-IR ohne GPU; ohne Argument auch die GPU-Tests
 target/release/kw judge FALL AUSGABEN            # fremde Ausgaben gegen die Schranken eines Falls pruefen
+.venv/bin/python bench/gate_c.py                 # Gate C: Kernelzahl, Speicher, Laufzeit je Modell (ca. 65 s, Rechner in Ruhe lassen)
+.venv/bin/python bench/models.py NAME DATEI      # Graph-IR eines Testmodells schreiben, fuer kw profile
 .venv/bin/python bench/probes/launch.py          # Aufwand je Aufruf gegen Eager und Inductor
 target/release/kw fuzz --seeds 10000..310000 --jobs 10   # breiter Lauf auf anderen Seeds
 target/release/kw show SEED                      # Zufallsfall ausgeben; `kw` allein zeigt alle Befehle
-target/release/kw profile SEED|DATEI             # GPU-Zeit je Kernelstart gegen das Kostenmodell; --fixed A..B, --skip PASS
+target/release/kw profile SEED|DATEI             # GPU-Zeit je Kernelstart gegen das Kostenmodell; --fixed N,A..B, --skip PASS
 target/release/kw kernels SEED|DATEI             # Schleifen-IR und Metal-Quelltext eines Falls
 target/release/kw replay --against metal DATEI   # Fall auf der GPU; --against loops ohne GPU
 uv pip install --python .venv/bin/python -r bench/probes/requirements.txt   # zusaetzlich fuer capture.py

@@ -2,7 +2,7 @@
 
 ## Vom Graphen zum Programm
 1. `decompose` löst Composite auf und merkt sich die Summenknoten von Matmul/Conv (`Contraction`).
-2. `split` teilt lange Reduktionen mit wenigen Ergebnissen in zwei Stufen, sonst liefe alles in einem Thread.
+2. `split` (nicht gebaut) sollte lange Reduktionen mit wenigen Ergebnissen in zwei Stufen teilen. Kein Testmodell braucht es; bis dahin läuft eine Summe über alles in einem Thread (D22).
 3. `layout` speichert Conv-Eingaben als NHWC mit festem Rand und Gewichte als OHWI, damit Fensterspalte und Kanal eine zusammenhängende Achse sind (D41).
 4. `fuse` entscheidet je Knoten: eigener Puffer oder am Verwendungsort berechnen.
 5. `kernel` baut je Puffer einen Kernel mit festem Plan (`Schedule`); D sucht später über genau diesen Plan.
