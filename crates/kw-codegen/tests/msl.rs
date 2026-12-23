@@ -2,7 +2,6 @@
 #![allow(clippy::unwrap_used)]
 
 use kw_codegen::{CodegenError, msl, prelude};
-use kw_ir::FloatFormat;
 use kw_ir::loops::{parse_kernel, verify_kernel};
 
 fn emit(text: &str) -> Result<String, CodegenError> {
@@ -130,19 +129,6 @@ fn bfloat_moves_as_bits_and_computes_as_number() {
         "as_type<ushort>(bfloat(precise::exp(float(as_type<bfloat>(v4)))));",
     ] {
         assert!(s.contains(line), "{line} fehlt in\n{s}");
-    }
-}
-
-/// half-Division laeuft als `half(float(a) * (1.0f / float(b)))`. Zweierpotenzen verschieben nur den
-/// Exponenten, also genuegen alle Mantissenpaare; Unterlauf und Sonderwerte prueft `kw edges`.
-#[test]
-fn half_division_through_the_reciprocal_rounds_correctly() {
-    let half = |x: f64| FloatFormat::F16.narrow(x);
-    for a in 1024u16..2048 {
-        for b in 1024u16..2048 {
-            let got = half(f64::from(f32::from(a) * (1.0 / f32::from(b))));
-            assert_eq!(got, half(f64::from(a) / f64::from(b)), "{a} / {b}");
-        }
     }
 }
 

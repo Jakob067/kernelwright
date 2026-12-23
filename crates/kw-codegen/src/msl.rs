@@ -80,6 +80,7 @@ pub fn msl(k: &Kernel, name: &str) -> Res<String> {
         open: vec![false; k.accs.len()],
         simd: false,
         lane: false,
+        widened: widened(k),
     };
     let mut tiled = vec![false; k.mems.len()];
     mark_tiled(&k.body, &mut tiled);
@@ -234,8 +235,10 @@ fn binary(o: BinaryOp, d: DType, a: &str, b: &str) -> String {
         BinaryOp::Mul => arithmetic('*'),
         // `a / c` mit einer Konstanten c macht der Metal-Compiler zu a * half(1 / c), auch mit
         // math_mode(safe): bis 1,41 ULP, 24 % falsch gerundet (D29). half(float(a) / float(b))
-        // verengt er zurueck auf half. Das hier ist korrekt gerundet, siehe tests/msl.rs.
-        BinaryOp::Div if d == DType::F16 => format!("half(float({a}) * (1.0f / float({b})))"),
+        // verengt er zurueck auf half; das exakte Verdoppeln verhindert es.
+        BinaryOp::Div if d == DType::F16 => {
+            format!("half((float({a}) * 2.0f) / (float({b}) * 2.0f))")
+        }
         BinaryOp::Div => arithmetic('/'),
         // Auch fuer half ueber float: das Ergebnis ist dort exakt darstellbar, und fmod(half)
         // liefert x - y * trunc(x / y), also +0 statt -0 fuer negative Vielfache.
@@ -268,8 +271,11 @@ fn cast(to: DType, from: DType, x: &str) -> String {
         (DType::Bool, DType::BF16) => format!("float({y}) != 0"),
         (DType::Bool, _) => format!("{x} != {}(0)", type_name(from)),
         // bfloat wandelt nur nach und von float.
+        (DType::BF16, DType::Bool) => stored(to, format!("{y} ? bfloat(1) : bfloat(0)")),
         (DType::BF16, _) => stored(to, format!("bfloat(float({y}))")),
         (_, DType::BF16) => format!("{t}(float({y}))"),
+        // float(b) * -3.0f macht der Compiler zu b ? -3.0f : +0.0f.
+        (_, DType::Bool) if to.is_float() => format!("{x} ? {t}(1) : {t}(0)"),
         _ => format!("{t}({x})"),
     }
 }
@@ -315,6 +321,21 @@ struct Emitter<'a> {
     /// Innerhalb der Simd-Schleife; dort innerhalb einer Lane-Schleife oder Kachel.
     simd: bool,
     lane: bool,
+    /// f32-Werte, die der Compiler auf half oder bfloat zurueckverfolgen kann.
+    widened: Vec<bool>,
+}
+
+fn widened(k: &Kernel) -> Vec<bool> {
+    let mut out: Vec<bool> = Vec::with_capacity(k.vals.len());
+    for (v, d) in &k.vals {
+        let narrow = |v: &ValId| matches!(k.vals[v.index()].1, DType::F16 | DType::BF16);
+        out.push(match v {
+            _ if *d != DType::F32 => false,
+            Val::Cast(_, x) => narrow(x),
+            v => v.operands().iter().any(|x| out[x.index()]),
+        });
+    }
+    out
 }
 
 /// Traegt eine Lane-Schleife innerhalb von `body` den Akkumulator?
@@ -731,7 +752,13 @@ impl Emitter<'_> {
                 let x = self.ix(ix)?.text;
                 self.inside(ix, &x, *bound).unwrap_or("true".into())
             }
-            Val::Unary(o, a) => unary(*o, of(a), &name(a)),
+            Val::Unary(o, a) => match (o, self.widened[a.index()], name(a)) {
+                // Kommt x aus half oder bfloat, nimmt der Compiler fuer 1/x und sqrt(x) eine
+                // ungenauere Fassung (1 ULP daneben, D39). Diese Formen haben denselben Wert.
+                (UnaryOp::Recip, true, x) => format!("copysign(1.0f, {x}) / fabs({x})"),
+                (UnaryOp::Sqrt, true, x) => format!("precise::sqrt(max({x}, -INFINITY))"),
+                (o, _, x) => unary(*o, of(a), &x),
+            },
             Val::Binary(o, a, b) => binary(*o, of(a), &name(a), &name(b)),
             Val::Compare(o, a, b) => {
                 let op = match o {

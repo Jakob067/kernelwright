@@ -43,7 +43,7 @@ def chain(length, inputs=1):
     for i in range(length):
         y = g.elementwise("neg" if i % 2 else "abs", [y])
     g.set_outputs([y])
-    return _native.Executable(g)
+    return _native.Executable(g, skip=["fuse"])
 
 
 x, out = torch.randn(8, device="mps"), torch.empty(8, device="mps")

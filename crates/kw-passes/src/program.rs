@@ -1,6 +1,7 @@
 //! Welche Knoten einen Puffer bekommen und welcher Kernel ihn schreibt.
 
 use crate::decompose::{Decomposed, decompose};
+use crate::fuse::fuse;
 use crate::region::{Region, Root};
 use crate::schedule::Schedule;
 use kw_ir::loops::{
@@ -64,6 +65,8 @@ pub struct Options {
     pub parallelize: bool,
     /// Ohne: Matmul und Conv laufen als gewoehnliche Schleifen.
     pub tiles: bool,
+    /// Ohne: jeder Rechenknoten bekommt seinen eigenen Kernel und Puffer.
+    pub fuse: bool,
 }
 
 impl Default for Options {
@@ -71,6 +74,7 @@ impl Default for Options {
         Self {
             parallelize: true,
             tiles: true,
+            fuse: true,
         }
     }
 }
@@ -80,6 +84,7 @@ impl Options {
     pub const NONE: Self = Self {
         parallelize: false,
         tiles: false,
+        fuse: false,
     };
 
     /// Schalter zu einem Namen, fuer `--skip` und `skip=`.
@@ -87,6 +92,7 @@ impl Options {
         match name {
             "parallelize" => Some(&mut self.parallelize),
             "tiles" => Some(&mut self.tiles),
+            "fuse" => Some(&mut self.fuse),
             _ => None,
         }
     }
@@ -153,6 +159,7 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
     // Eingaben, Konstanten, uebrige Views und Wiederholungen werden kopiert.
     let mut wanted = BTreeSet::new();
     let mut copies = Vec::new();
+    let mut roots = Vec::new();
     for (i, &o) in graph.outputs().iter().enumerate() {
         let b = l.buffer(o, Slot::Output(i));
         let node = l.region.behind_reshapes(o);
@@ -162,9 +169,17 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
         if l.region.is_buffer(node) && !l.buffers.contains_key(&node) {
             l.buffers.insert(node, b);
             wanted.insert(node);
+            roots.push(Root { node, copy: false });
         } else {
             copies.push((o, b));
+            roots.push(Root {
+                node: o,
+                copy: true,
+            });
         }
+    }
+    if options.fuse {
+        fuse(&mut l.region, &roots, &l.schedule)?;
     }
 
     // Operanden haben kleinere Nummern: von hinten nach vorn sind beim Absenken eines Knotens alle

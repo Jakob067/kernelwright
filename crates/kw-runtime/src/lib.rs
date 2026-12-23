@@ -38,6 +38,16 @@ pub struct Call<'a, B: Backend + ?Sized> {
     grid: Grid,
 }
 
+impl<B: Backend + ?Sized> Clone for Call<'_, B> {
+    fn clone(&self) -> Self {
+        Self {
+            pipeline: self.pipeline,
+            buffers: self.buffers.clone(),
+            grid: self.grid,
+        }
+    }
+}
+
 impl<'a, B: Backend + ?Sized> Call<'a, B> {
     pub fn pipeline(&self) -> &'a B::Pipeline {
         self.pipeline

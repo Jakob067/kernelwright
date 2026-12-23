@@ -27,7 +27,7 @@ fn slots(p: &Program) -> Vec<Slot> {
 fn agrees(g: &Graph, inputs: &[Tensor]) {
     let values = eval(g, inputs).unwrap();
     let allowed = bounds(g, &values, Platform::TorchCpu).unwrap();
-    for skip in ["all", "tiles", ""] {
+    for skip in ["all", "fuse,tiles", "fuse", "tiles", ""] {
         let options = Options::without(skip.split_terminator(',')).unwrap();
         let p = lower(g, options).unwrap();
         let got = run_program(&p, inputs).unwrap();
@@ -317,4 +317,80 @@ fn impossible_graphs_are_typed_errors() {
                  %2 = gather axis=0 %0, %1 : f32[3, 2]\nreturn %2";
     let e = lower(&graph(empty), SEQUENTIAL).unwrap_err();
     assert!(matches!(e, LowerError::GatherFromEmpty(_)), "{e}");
+}
+
+/// Kernelstarts mit und ohne Fusion.
+fn launches(text: &str) -> [usize; 2] {
+    let unfused = Options::without(["fuse"]).unwrap();
+    [unfused, Options::default()].map(|o| lower(&graph(text), o).unwrap().launches.len())
+}
+
+/// Die drei Arten aus dem Auftrag: elementweise in elementweise, elementweise in Reduktion,
+/// Reduktion in elementweise. Softmax enthaelt alle.
+#[test]
+fn softmax_is_one_kernel() {
+    let softmax = "%0 = input 0 : f32[4096, 256]\n%1 = reduce.max axes=[1] %0 : f32[4096]\n\
+         %2 = reshape %1 : f32[4096, 1]\n%3 = expand %2 : f32[4096, 256]\n\
+         %4 = sub %0, %3 : f32[4096, 256]\n%5 = exp %4 : f32[4096, 256]\n\
+         %6 = reduce.sum axes=[1] %5 : f32[4096]\n%7 = reshape %6 : f32[4096, 1]\n\
+         %8 = expand %7 : f32[4096, 256]\n%9 = div %5, %8 : f32[4096, 256]\nreturn %9";
+    assert_eq!(launches(softmax), [5, 1]);
+    let small = softmax.replace("4096", "3").replace("256", "70");
+    agrees(&graph(&small), &[floats(&[3, 70], |i| (i as f32).sin())]);
+}
+
+/// Bias, Normalisierung und Aktivierung laufen auf den Elementen der Kachel. Ein zweites
+/// Matrixprodukt bekommt einen eigenen Kernel, ebenso ein Produkt vor dem Matmul.
+#[test]
+fn tiles_take_their_epilogue_but_no_second_product() {
+    let mlp = "%0 = input 0 : f32[64, 128]\n%1 = input 1 : f32[128, 128]\n\
+         %2 = input 2 : f32[128]\n%3 = matmul %0, %1 : f32[64, 128]\n\
+         %4 = reshape %2 : f32[1, 128]\n%5 = expand %4 : f32[64, 128]\n\
+         %6 = add %3, %5 : f32[64, 128]\n%7 = const 0.0 : f32[]\n%8 = reshape %7 : f32[1, 1]\n\
+         %9 = expand %8 : f32[64, 128]\n%10 = max %6, %9 : f32[64, 128]\n\
+         %11 = matmul %10, %1 : f32[64, 128]\nreturn %11";
+    assert_eq!(launches(mlp), [4, 2]);
+    let p = lower(&graph(mlp), Options::default()).unwrap();
+    for k in &p.kernels {
+        assert!(k.to_string().contains("tile a0"), "{k}");
+    }
+    let small = mlp.replace("128", "5").replace("64", "3");
+    let inputs = [
+        floats(&[3, 5], |i| (i as f32).sin()),
+        floats(&[5, 5], |i| (i as f32).cos()),
+        floats(&[5], |i| i as f32 - 2.0),
+    ];
+    agrees(&graph(&small), &inputs);
+}
+
+/// Fusionsgrenze Doppelarbeit: Teures wird je Zeile gerechnet statt je Paar, Billiges geht im
+/// Speicherzugriff unter.
+#[test]
+fn expensive_values_are_not_recomputed_per_copy() {
+    let text = |op: &str| {
+        let chain = (1..=8).map(|i| format!("%{i} = {op} %{} : f32[4096]\n", i - 1));
+        format!(
+            "%0 = input 0 : f32[4096]\n{}%9 = reshape %8 : f32[1, 4096]\n\
+             %10 = expand %9 : f32[4096, 4096]\n%11 = input 1 : f32[4096, 4096]\n\
+             %12 = add %10, %11 : f32[4096, 4096]\nreturn %12",
+            chain.collect::<String>()
+        )
+    };
+    assert_eq!(launches(&text("tanh")), [9, 2]);
+    assert_eq!(launches(&text("neg")), [9, 1]);
+}
+
+/// Eine Ausgabe behaelt ihren Puffer, auch wenn ein anderer Kernel sie weiterverwendet.
+#[test]
+fn outputs_survive_fusion() {
+    let g = graph(
+        "%0 = input 0 : f32[7]\n%1 = exp %0 : f32[7]\n%2 = neg %1 : f32[7]\n\
+         %3 = reduce.sum axes=[0] %2 : f32[]\nreturn %1, %3, %1",
+    );
+    let p = lower(&g, Options::default()).unwrap();
+    assert_eq!(
+        slots(&p).iter().filter(|s| matches!(s, Slot::Temp)).count(),
+        0
+    );
+    agrees(&g, &[floats(&[7], |i| i as f32 * 0.3)]);
 }

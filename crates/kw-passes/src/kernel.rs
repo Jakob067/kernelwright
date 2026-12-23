@@ -228,6 +228,10 @@ impl<'a> Builder<'a> {
         let (Some(a), Some(b)) = (self.operand(xa, &at), self.operand(xb, &at)) else {
             return Ok(None);
         };
+        let dtypes = [a.0, b.0, c].map(|n| self.r.graph.ty(n).dtype);
+        if dtypes[0] != dtypes[1] || !dtypes[0].is_float() || dtypes[2] != DType::F32 {
+            return Ok(None);
+        }
         let Some(plan) = self.inner_axis(&a.1, rows.var, &b.1, cols.var, &sums) else {
             return Ok(None);
         };

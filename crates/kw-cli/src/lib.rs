@@ -9,6 +9,8 @@ pub mod generate;
 mod gpu;
 pub mod mutate;
 pub mod oracle;
+#[cfg(target_os = "macos")]
+pub mod profile;
 pub mod rng;
 pub mod shrink;
 pub mod subject;

@@ -150,6 +150,34 @@ fn with_constants(
     })
 }
 
+/// `o` in f32 auf Werten aus `d`, einmal mit f32-Ergebnis und einmal zurueck nach `d`: alle Werte
+/// gegen Konstanten und gegen sich selbst in anderer Reihenfolge.
+fn sandwich(o: BinaryOp, d: DType) -> Result<Option<Edge>, String> {
+    let all = every(d);
+    let n = all.len();
+    let other = (0..n).map(|i| all[i * 40_503 % n]).collect();
+    let inputs = vec![(d, all), (d, other)];
+    edge_with(format!("{} f32 zwischen {d}", o.name()), inputs, |g, x| {
+        let a = g.add(Op::Cast(DType::F32, x[0]))?;
+        let b = g.add(Op::Cast(DType::F32, x[1]))?;
+        let mut pairs = vec![(a, b)];
+        let mut fixed = constants(DType::F32);
+        fixed.extend([1.0, -1.0].map(Scalar::f32));
+        for c in fixed {
+            let c = g.add(Op::Const(c))?;
+            let c = g.add(Op::View(ViewOp::Reshape(Shape::new([1])), c))?;
+            let c = g.add(Op::View(ViewOp::Expand(Shape::new([n as u64])), c))?;
+            pairs.extend([(a, c), (c, a)]);
+        }
+        let mut out = Vec::new();
+        for (a, b) in pairs {
+            let y = g.add(Op::Binary(o, a, b))?;
+            out.extend([y, g.add(Op::Cast(d, y))?]);
+        }
+        Ok(out)
+    })
+}
+
 pub fn edges() -> Result<Vec<Edge>, String> {
     let mut out = Vec::new();
     for d in DType::ALL {
@@ -159,6 +187,19 @@ pub fn edges() -> Result<Vec<Edge>, String> {
         for &o in UnaryOp::ALL {
             let name = format!("{} {d}", o.name());
             out.push(edge(name, one.clone(), |g, x| g.add(Op::Unary(o, x[0]))));
+        }
+        // Fusion bringt Umwandlung und Rechnung in einen Ausdruck, und der GPU-Compiler fasst sie
+        // zusammen: aus half(sqrt(float(x))) wird eine Rechnung in half.
+        for &o in UnaryOp::ALL {
+            let name = format!("{} f32 zwischen {d}", o.name());
+            out.push(edge_with(name, one.clone(), |g, x| {
+                let wide = g.add(Op::Cast(DType::F32, x[0]))?;
+                let y = g.add(Op::Unary(o, wide))?;
+                Ok(vec![y, g.add(Op::Cast(d, y))?])
+            }));
+        }
+        for &o in BinaryOp::ALL {
+            out.push(sandwich(o, d));
         }
         for to in DType::ALL {
             let name = format!("cast {d} -> {to}");

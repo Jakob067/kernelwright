@@ -53,12 +53,12 @@ def growth(what, step, runs=RUNS):
 
 
 def program():
-    """exp liegt in einem eigenen Zwischenpuffer von 16 KiB."""
+    """exp liegt in einem eigenen Zwischenpuffer von 16 KiB; Fusion wuerde ihn einsparen."""
     g = _native.Graph()
     a = g.input("f32", (64, 64))
     b = g.elementwise("exp", [a])
     g.set_outputs([g.elementwise("add", [b, a]), g.reduce("reduce.sum", b, [1])])
-    return _native.Executable(g)
+    return _native.Executable(g, skip=["fuse"])
 
 
 class Leak(unittest.TestCase):

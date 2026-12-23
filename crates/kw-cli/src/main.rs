@@ -21,11 +21,12 @@ kw replay  DATEI...                    gespeicherte Faelle erneut pruefen (tests
 kw judge   FALL AUSGABEN               fremde Ausgaben (data-Zeilen) gegen einen Fall pruefen;
                                        --against waehlt nur die Schranken: torch oder metal
 kw show    SEED                        Fall zu einem Seed ausgeben
+kw profile SEED|DATEI                  GPU-Zeit je Kernelstart, gemessen und geschaetzt
 kw kernels SEED|DATEI                  abgesenkte Kernel und ihren Metal-Quelltext ausgeben
 Optionen:
   --against torch|loops|metal          Gegenseite: PyTorch auf der CPU (Standard), die abgesenkte
                                        Schleifen-IR im Interpreter oder die GPU
-  --skip PASS,...                      Passes weglassen: parallelize, tiles oder all
+  --skip PASS,...                      Passes weglassen: parallelize, tiles, fuse oder all
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
 /// Hoechstanteil unentscheidbarer Elemente je Lauf (DECISIONS.md, D8).
@@ -94,11 +95,13 @@ fn command(args: &[String]) -> Result<bool, String> {
             print!("{}", generate(seed)?.to_text());
             Ok(true)
         }
+        #[cfg(target_os = "macos")]
+        ("profile", [what]) => {
+            print!("{}", kw_cli::profile::profile(&graph(what)?, options)?);
+            Ok(true)
+        }
         ("kernels", [what]) => {
-            let graph = match what.parse() {
-                Ok(seed) => generate(seed)?.graph,
-                Err(_) => load_graph(what)?,
-            };
+            let graph = graph(what)?;
             let p = lower(&graph, options).map_err(|e| e.to_string())?;
             print!("{graph}");
             for (i, b) in p.buffers.iter().enumerate() {
@@ -143,8 +146,12 @@ fn load(file: &str) -> Result<Case, String> {
     Case::from_text(&text).map_err(|e| format!("{file}: {e}"))
 }
 
-/// Graph einer Falldatei; die Eingabewerte duerfen fehlen.
-fn load_graph(file: &str) -> Result<Graph, String> {
+/// Graph zu einem Seed oder aus einer Datei; die Eingabewerte duerfen dort fehlen.
+fn graph(what: &str) -> Result<Graph, String> {
+    if let Ok(seed) = what.parse() {
+        return Ok(generate(seed)?.graph);
+    }
+    let file = what;
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let lines = text.lines().filter(|l| !l.starts_with("data "));
     let graph = parse(&lines.collect::<Vec<_>>().join("\n")).map_err(|e| format!("{file}: {e}"))?;
