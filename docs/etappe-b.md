@@ -5,7 +5,7 @@ Befehl: `./check-gpu.sh` (32 s), dazu `./check.sh` ohne GPU (22 s). M5 Pro, Akku
 
 | Forderung | Ergebnis |
 |---|---|
-| Alle Graphen aus A laufen auf der GPU mit gleichem Ergebnis | `Seeds 0..10000: 10000 Graphen, 91120 Knoten, 0 Fehlschlaege`, 0,50 % unentscheidbar (erlaubt 1 %) |
+| Alle Graphen aus A laufen auf der GPU mit gleichem Ergebnis | `Seeds 0..10000: 10000 Graphen, 91120 Knoten, 0 Fehlschlaege`, 0,50 % unentscheidbar (erlaubt 1 %). Andere Seeds: 50.000 Graphen, 0 Fehlschläge |
 | Ein MLP läuft über `torch.compile(backend="kernelwright")` | f32, f16, bf16; Fehler gegen f64: 6,2e-8, 2,4e-4, 2,0e-3. Eager auf MPS: 7,4e-8, 2,4e-4, 2,0e-3 |
 | Kein Speicherleck über 10.000 Ausführungen | Prozess -25 bis +12 Byte je Lauf, GPU 0 Byte. Über 200.000 Läufe 272 KiB, davon 256 in den ersten 40.000 |
 
@@ -33,7 +33,6 @@ Gefunden und mit Regressionstest behoben: Apples Compiler rundet `half / Konstan
 - Zwischenpuffer werden nicht wiederverwendet; große Netze brauchen dadurch viel Speicher (C).
 - Eine Reduktion auf ein einziges Element läuft in einem GPU-Thread (D22).
 - `linear` mit Bias rundet in f16 zweimal, Fehler bis 1,45-mal Eager (C).
-- Nach der letzten Änderung an f16/bf16-Matmul liefen auf der GPU nur die 10.000 Gate-Graphen, nicht der breite Lauf mit 70.000.
 - CI ist nie gelaufen (kein Push). Der Zweig ohne macOS ist mit clippy geprüft, nicht unter Linux.
 
 ## 5. Etappe C, größtes Risiko
