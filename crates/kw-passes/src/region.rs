@@ -67,6 +67,11 @@ impl Region<'_> {
         {
             tiled = Builder::new(self).tiled(root, c, s)?;
         }
+        if s.tile.is_some()
+            && let Some(t) = tiled
+        {
+            return Ok(t);
+        }
         // Der sequenzielle Kernel zeigt, wovon die Reduktionen abhaengen und was sie laden.
         let naive = Builder::new(self).sequential(root)?;
         let loops = if s.parallel {

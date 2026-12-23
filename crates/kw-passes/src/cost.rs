@@ -56,7 +56,7 @@ fn walk(k: &Kernel, body: &[Stmt], n: Times, f: &mut impl FnMut(&Stmt, Times)) {
                 let steps = match exec {
                     Exec::Simd => e * LANES as f64,
                     Exec::Lane => 1.0,
-                    Exec::Group(_) | Exec::Thread(_) | Exec::Seq => e,
+                    Exec::Group(_) | Exec::Thread(_) | Exec::Seq | Exec::Unroll => e,
                 };
                 let n = Times {
                     all: n.all * e,

@@ -391,3 +391,41 @@ fn verifier_rejects_broken_tiles_and_lanes() {
         }
     }
 }
+
+/// Bloecke von 4 x 8 Threads auf 60 x 64: Gruppen- und Threadnummer stehen je zur Haelfte in der Zeile
+/// und in der Spalte.
+const BLOCKS: &str = "\
+kernel {
+  m0 = buffer f32[3840]
+  m1 = buffer mut f32[3840]
+  for i0 in 0..120 group.0 {
+    for i1 in 0..32 thread.0 {
+      let i2 in 0..60 = div(i0, 8)*4 + div(i1, 8) {
+        let i3 in 0..64 = mod(i0, 8)*8 + mod(i1, 8) {
+          %0 = load m0[i2*64 + i3] : f32
+          m1[i2*64 + i3] <- %0
+        }
+      }
+    }
+  }
+}
+";
+
+#[test]
+fn a_block_determines_group_and_thread_from_both_axes() {
+    assert_eq!(check(BLOCKS), Ok(()));
+    for (from, to) in [
+        // Von der Gruppennummer fehlt eine Stelle, ueberlappt eine oder zaehlt eine Achse doppelt.
+        ("mod(i0, 8)*8", "mod(i0, 4)*8"),
+        ("div(i0, 8)*4", "div(i0, 16)*4"),
+        ("div(i0, 8)*4 + div(i1, 8)", "div(i0, 8)*3 + div(i1, 8)"),
+        ("mod(i1, 8) {", "mod(i1, 4) {"),
+        ("m1[i2*64 + i3]", "m1[i2*63 + i3]"),
+    ] {
+        assert!(BLOCKS.contains(from), "{from}");
+        match check(&BLOCKS.replacen(from, to, 1)) {
+            Ok(()) => panic!("angenommen: {to}"),
+            Err(e) => assert!(e.to_string().contains("disjunkt"), "{to}: '{e}'"),
+        }
+    }
+}

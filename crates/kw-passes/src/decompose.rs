@@ -19,6 +19,10 @@ pub struct Decomposed {
     pub contractions: HashMap<NodeId, Contraction>,
     /// `stored` mit den neuen Nummern.
     pub stored: HashSet<NodeId>,
+    /// Je neuem Knoten der alte, aus dem er entstanden ist.
+    pub origin: Vec<NodeId>,
+    /// Je altem Knoten der neue, der dessen Elemente rechnet; bei Composite vor dem letzten Reshape.
+    pub result: Vec<NodeId>,
 }
 
 /// Vorbedingung: `g` ist verifiziert, `stored` sind Views darin. Nachbedingung: kein Composite, gleiche
@@ -28,7 +32,8 @@ pub fn decompose(g: &Graph, stored: &HashSet<NodeId>) -> Result<Decomposed, IrEr
     let mut inline = HashSet::new();
     let mut contractions = HashMap::new();
     let mut map: Vec<NodeId> = Vec::with_capacity(g.nodes().len());
-    for n in g.nodes() {
+    let (mut origin, mut results, mut named) = (Vec::new(), Vec::new(), HashSet::new());
+    for (id, n) in g.ids().zip(g.nodes()) {
         let op = n.op.map_operands(|o| map[o.index()]);
         map.push(match op {
             Op::Input(_) => graph.input(n.ty.clone())?,
@@ -45,10 +50,20 @@ pub fn decompose(g: &Graph, stored: &HashSet<NodeId>) -> Result<Decomposed, IrEr
                     _ => result,
                 };
                 contractions.insert(sum, axes(&c, graph.dims(sum).len()));
+                results.push(result);
                 out
             }
             op => graph.add(op)?,
         });
+        origin.resize(graph.nodes().len(), id);
+        // Gleiche Knoten teilt der Graph: ein Knoten von `g` kann schon im Inneren eines Composite
+        // stehen. Dann gehoert er sich selbst.
+        if let Some(new) = map.last().filter(|&&new| named.insert(new)) {
+            origin[new.index()] = id;
+        }
+        if results.len() < map.len() {
+            results.extend(map.last());
+        }
     }
     graph.set_outputs(g.outputs().iter().map(|o| map[o.index()]).collect())?;
     Ok(Decomposed {
@@ -56,6 +71,8 @@ pub fn decompose(g: &Graph, stored: &HashSet<NodeId>) -> Result<Decomposed, IrEr
         inline,
         contractions,
         stored: stored.iter().map(|s| map[s.index()]).collect(),
+        origin,
+        result: results,
     })
 }
 

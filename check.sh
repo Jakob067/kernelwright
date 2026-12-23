@@ -16,11 +16,13 @@ target/release/kw replay tests/cases/*.txt > "$log/3-faelle" 2>&1 & pids+=($!)
 target/release/kw mutants --jobs 4 --seeds 0..10000 > "$log/4-mutanten" 2>&1 & pids+=($!)
 target/release/kw fuzz --jobs 4 --seeds "0..${1:-10000}" > "$log/5-fuzz" 2>&1 & pids+=($!)
 target/release/kw edges > "$log/7-randwerte" 2>&1 & pids+=($!)
-# Absenkung in Schleifen, sequenziell interpretiert: mit allen Passes und ohne alle.
+# Absenkung in Schleifen, sequenziell interpretiert: mit allen Passes, ohne alle und mit
+# zufaelligen Plaenen aus dem Suchraum.
 { target/release/kw replay --against loops tests/cases/*.txt &&
   target/release/kw edges --against loops &&
   target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" &&
-  target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" --skip all
+  target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" --skip all &&
+  target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" --plans random
 } > "$log/6-schleifen" 2>&1 & pids+=($!)
 # Jeder Pass einzeln abgeschaltet.
 for pass in parallelize tiles layout fuse prepare reuse; do

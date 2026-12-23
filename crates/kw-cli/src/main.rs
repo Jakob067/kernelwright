@@ -4,7 +4,7 @@ use kw_cli::edges::{Edge, edges};
 use kw_cli::fuzz::{Config, Failure, Verdict, judge, run};
 use kw_cli::generate::generate;
 use kw_cli::mutate::MUTANTS;
-use kw_cli::subject::{Against, Recorded};
+use kw_cli::subject::{Against, Lowering, Recorded};
 use kw_codegen::msl;
 use kw_interp::Platform;
 use kw_ir::{Graph, Op, format_scalar, parse, verify};
@@ -28,6 +28,8 @@ Optionen:
                                        Schleifen-IR im Interpreter oder die GPU
   --skip PASS,...                      Passes weglassen: parallelize, tiles, layout, fuse, prepare,
                                        reuse oder all
+  --plans fixed|random                 Plan je Kernel: festes Regelwerk (Standard) oder zufaellig
+                                       aus dem Suchraum
   --fixed N,A..B,...                   fuer profile und kernels: Eingaben, die gleich bleiben
   --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
@@ -50,11 +52,12 @@ fn command(args: &[String]) -> Result<bool, String> {
     let (name, rest) = args.split_first().ok_or(USAGE)?;
     let (mut python, mut script) = (".venv/bin/python".into(), "tests/oracle.py".into());
     let (mut against, mut options) = ("torch", Options::default());
+    let mut random = false;
     let mut cfg = Config {
         seeds: 0..1000,
         // Darueber hinaus landen Prozesse auf den Effizienzkernen und bremsen den Rechner.
         jobs: std::thread::available_parallelism().map_or(1, |n| n.get().min(6)),
-        against: Against::Loops(options),
+        against: Against::Loops(Lowering::default()),
         max_failures: 10,
     };
     let mut positional = Vec::new();
@@ -86,14 +89,21 @@ fn command(args: &[String]) -> Result<bool, String> {
                 options = Options::without(value()?.split(','))
                     .map_err(|p| format!("Pass '{p}' unbekannt oder nicht abschaltbar"))?;
             }
+            "--plans" => {
+                random = match value()?.as_str() {
+                    "fixed" => false,
+                    "random" => true,
+                    p => return Err(format!("--plans '{p}': erlaubt sind fixed und random")),
+                }
+            }
             s if s.starts_with("--") => return Err(format!("Option {s} unbekannt\n{USAGE}")),
             s => positional.push(s.to_owned()),
         }
     }
     cfg.against = match against {
         "torch" => Against::Torch { python, script },
-        "loops" => Against::Loops(options),
-        "metal" => Against::Metal(options),
+        "loops" => Against::Loops(Lowering { options, random }),
+        "metal" => Against::Metal(Lowering { options, random }),
         a => return Err(format!("Gegenseite '{a}' unbekannt")),
     };
     match (name.as_str(), positional.as_slice()) {

@@ -532,6 +532,16 @@ impl Emitter<'_> {
                         let head = format!("for ({ty} {i} = 0; {i} < {n}; ++{i}) ");
                         self.block(&head, body)?;
                     }
+                    Exec::Unroll => {
+                        for at in 0..n {
+                            self.line("{");
+                            self.depth += 1;
+                            self.line(&format!("const {ty} {i} = {};", literal(at, v.long)));
+                            self.body(body)?;
+                            self.depth -= 1;
+                            self.line("}");
+                        }
+                    }
                 }
                 for a in opened {
                     self.open[a.index()] = false;

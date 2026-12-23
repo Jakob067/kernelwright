@@ -5,19 +5,23 @@ use crate::decompose::{Decomposed, decompose};
 use crate::fuse::fuse;
 use crate::layout::{Laid, layout};
 use crate::memory::plan;
+use crate::problem::Problem;
 use crate::region::{Region, Root};
 use crate::schedule::Schedule;
 use kw_ir::loops::{
     Acc, Buffer, Kernel, KernelError, Launch, Program, ProgramError, Slot, verify_kernel,
     verify_program,
 };
-use kw_ir::{Graph, IrError, NodeId, Op, ViewOp};
+use kw_ir::{Graph, IrError, NodeId, Op, ViewOp, extract};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 /// Groesster Tensor in Elementen, auch fuer Produkte innerhalb von Matmul/Conv. Haelt jede
 /// Indexrechnung weit unter 2^63.
 const MAX_ELEMENTS: u64 = 1 << 40;
+
+/// So viele Threads fasst eine Gruppe hoechstens (Metal Feature Set Tables, jede Apple-GPU).
+pub const MAX_THREADS: u64 = 1024;
 
 /// Laengste erlaubte Laufzeit eines Kernels nach Schaetzung.
 const MAX_SECONDS: u64 = 10;
@@ -35,6 +39,8 @@ pub enum LowerError {
     NoNeutral(Acc),
     /// Der Rest des Kernels braucht andere Elemente eines Matrixprodukts als das eigene.
     Unfusable,
+    /// Der Plan verlangt mehr Threads je Gruppe als `MAX_THREADS`.
+    TooManyThreads(u64),
     /// Geschaetzte Laufzeit eines Kernels in Sekunden. Metal bricht ihn nicht zuverlaessig ab, und
     /// solange er laeuft, steht die GPU fuer den ganzen Rechner fast still.
     TooSlow(u64),
@@ -54,6 +60,9 @@ impl fmt::Display for LowerError {
             Self::NoNeutral(a) => write!(f, "{} auf {} hat kein Neutrales", a.op.name(), a.dtype),
             Self::TooSlow(s) => {
                 write!(f, "ein Kernel liefe etwa {s} s, erlaubt sind {MAX_SECONDS}")
+            }
+            Self::TooManyThreads(n) => {
+                write!(f, "{n} Threads je Gruppe, erlaubt sind {MAX_THREADS}")
             }
             Self::Unfusable => write!(f, "Knoten passen nicht in einen Kernel"),
             Self::Kernel(e, k) => write!(f, "Absenkung erzeugt ungueltigen Kernel: {e}\n{k}"),
@@ -101,6 +110,15 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Fester Plan mit diesen Schaltern.
+    pub fn schedule(&self) -> Schedule {
+        Schedule {
+            parallel: self.parallelize,
+            tiles: self.tiles,
+            ..Schedule::default()
+        }
+    }
+
     /// Kein Pass: ein sequenzieller Kernel je Rechenknoten.
     pub const NONE: Self = Self {
         parallelize: false,
@@ -146,6 +164,32 @@ pub fn lower(g: &Graph, options: Options) -> Result<Program, LowerError> {
 /// Wie `lower`; der Aufrufer verspricht, dass die Eingaben `fixed` zwischen zwei Laeufen gleich
 /// bleiben oder er die vorbereitenden Starts wiederholt.
 pub fn lower_fixed(g: &Graph, fixed: &[usize], options: Options) -> Result<Program, LowerError> {
+    let schedule = options.schedule();
+    lower_planned(g, fixed, options, &mut |_| schedule.clone())
+}
+
+/// Wer einen eigenen Puffer bekommt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Fusion {
+    /// Jeder Rechenknoten.
+    None,
+    /// Nach geschaetzter Zeit.
+    Estimated,
+    /// Nur die Ausgabe; der ganze Graph ist ein Kernel.
+    All,
+}
+
+/// Waehlt den Plan eines Kernels.
+pub type Planner<'a> = &'a mut dyn FnMut(&Problem) -> Schedule;
+
+/// Wie `lower_fixed`, aber `planner` bestimmt den Plan je Kernel. Was einen Kernel bildet, haengt davon
+/// nicht ab: die Fusion rechnet immer mit dem festen Plan.
+pub fn lower_planned(
+    g: &Graph,
+    fixed: &[usize],
+    options: Options,
+    planner: Planner,
+) -> Result<Program, LowerError> {
     let fixed = if options.prepare { fixed } else { &[] };
     let laid = if options.layout {
         layout(g)?
@@ -155,11 +199,28 @@ pub fn lower_fixed(g: &Graph, fixed: &[usize], options: Options) -> Result<Progr
             stored: HashSet::new(),
         }
     };
+    let fusion = if options.fuse {
+        Fusion::Estimated
+    } else {
+        Fusion::None
+    };
+    lower_laid(&laid, fixed, options, fusion, planner)
+}
+
+pub(crate) fn lower_laid(
+    laid: &Laid,
+    fixed: &[usize],
+    options: Options,
+    fusion: Fusion,
+    planner: Planner,
+) -> Result<Program, LowerError> {
     let Decomposed {
         graph,
         inline,
         contractions,
         stored,
+        origin,
+        result,
     } = decompose(&laid.graph, &laid.stored)?;
     let sizes = graph.nodes().iter().map(|n| n.ty.shape.numel());
     if let Some(n) = sizes.max().filter(|&n| n > MAX_ELEMENTS) {
@@ -184,11 +245,10 @@ pub fn lower_fixed(g: &Graph, fixed: &[usize], options: Options) -> Result<Progr
             ..Program::default()
         },
         region,
-        schedule: Schedule {
-            parallel: options.parallelize,
-            tiles: options.tiles,
-            ..Schedule::default()
-        },
+        laid,
+        origin,
+        result,
+        planner,
         buffers: HashMap::new(),
         kernels: HashMap::new(),
     };
@@ -223,8 +283,20 @@ pub fn lower_fixed(g: &Graph, fixed: &[usize], options: Options) -> Result<Progr
             });
         }
     }
-    if options.fuse {
-        fuse(&mut l.region, &roots, &l.schedule)?;
+    match fusion {
+        Fusion::None => {}
+        Fusion::Estimated => fuse(&mut l.region, &roots, &options.schedule())?,
+        Fusion::All => {
+            let own = |n: &NodeId| {
+                roots.contains(&Root {
+                    node: *n,
+                    copy: false,
+                })
+            };
+            let stored = l.region.stored_views.clone();
+            let hidden = |n: &NodeId| !own(n) && !stored.contains(n);
+            l.region.inline.extend(graph.ids().filter(hidden));
+        }
     }
 
     // Operanden haben kleinere Nummern: von hinten nach vorn sind beim Absenken eines Knotens alle
@@ -249,15 +321,39 @@ pub fn lower_fixed(g: &Graph, fixed: &[usize], options: Options) -> Result<Progr
     Ok(l.p)
 }
 
-struct Lowering<'a> {
+struct Lowering<'a, 'p> {
     p: Program,
     region: Region<'a>,
-    schedule: Schedule,
+    /// Graph vor `decompose` und die Zuordnung seiner Knoten.
+    laid: &'a Laid,
+    origin: Vec<NodeId>,
+    result: Vec<NodeId>,
+    planner: Planner<'p>,
     buffers: HashMap<NodeId, usize>,
     kernels: HashMap<Kernel, usize>,
 }
 
-impl Lowering<'_> {
+impl Lowering<'_, '_> {
+    /// Teilgraph, den der Kernel fuer `root` rechnet.
+    fn problem(&self, root: Root) -> Result<Problem, LowerError> {
+        let at = self.origin[root.node.index()];
+        let is_buffer = |n: NodeId| self.region.is_buffer(self.result[n.index()]);
+        let view = matches!(self.laid.graph.node(at).op, Op::View(..));
+        if root.copy && !view && is_buffer(at) {
+            // Kopie eines schon gerechneten Puffers.
+            let mut graph = Graph::new();
+            let x = graph.input(self.laid.graph.ty(at).clone())?;
+            graph.set_outputs(vec![x])?;
+            return Ok(Problem {
+                graph,
+                margin: false,
+            });
+        }
+        let (graph, _) = extract(&self.laid.graph, &[at], is_buffer)?;
+        let margin = !root.copy && view;
+        Ok(Problem { graph, margin })
+    }
+
     fn buffer(&mut self, n: NodeId, slot: Slot) -> usize {
         let node = self.region.graph.node(n);
         let ty = &node.ty;
@@ -282,8 +378,14 @@ impl Lowering<'_> {
         to: usize,
         wanted: &mut BTreeSet<NodeId>,
     ) -> Result<Launch, LowerError> {
-        let lowered = self.region.kernel(root, &self.schedule)?;
+        let problem = self.problem(root)?;
+        let schedule = (self.planner)(&problem);
+        let lowered = self.region.kernel(root, &schedule)?;
         let k = checked(lowered.kernel)?;
+        let threads = k.grid().threads.iter().product();
+        if threads > MAX_THREADS {
+            return Err(LowerError::TooManyThreads(threads));
+        }
         let seconds = estimate(&k);
         if seconds > MAX_SECONDS as f64 {
             return Err(LowerError::TooSlow(seconds as u64));

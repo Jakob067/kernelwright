@@ -2,8 +2,8 @@ use crate::case::Case;
 use crate::oracle::Oracle;
 use kw_interp::{Platform, Tensor, run_program};
 use kw_ir::Graph;
-use kw_ir::loops::parse_kernel;
-use kw_passes::{Options, lower_fixed};
+use kw_ir::loops::{Program, parse_kernel};
+use kw_passes::{Options, Problem, lower_planned};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -42,9 +42,9 @@ pub enum Against {
     /// PyTorch auf der CPU, in einem eigenen Prozess.
     Torch { python: PathBuf, script: PathBuf },
     /// Abgesenkte Schleifen-IR, sequenziell interpretiert. Prueft Absenkung und Passes ohne GPU.
-    Loops(Options),
+    Loops(Lowering),
     /// Erzeugte Kernel auf der GPU dieses Rechners.
-    Metal(Options),
+    Metal(Lowering),
 }
 
 impl Against {
@@ -60,12 +60,40 @@ impl Against {
     }
 }
 
+/// Wie die Kernel entstehen.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Lowering {
+    pub options: Options,
+    /// Statt des festen Regelwerks je Kernel ein zufaelliger Plan aus dem Suchraum.
+    pub random: bool,
+}
+
+impl Lowering {
+    /// Jede zweite Eingabe gilt dabei als fest.
+    pub fn program(&self, g: &Graph) -> Result<Program, RunError> {
+        let fixed = every_second(g);
+        let plan = self.options.schedule();
+        let mut failed = None;
+        let mut planner = |p: &Problem| {
+            if !self.random {
+                return plan.clone();
+            }
+            kw_search::random(p).unwrap_or_else(|e| {
+                failed = Some(format!("{e}\n{p}"));
+                plan.clone()
+            })
+        };
+        let program = lower_planned(g, &fixed, self.options, &mut planner);
+        failed.map_or_else(|| program.map_err(rejected), |e| Err(rejected(e)))
+    }
+}
+
 /// Eingaben, die in der Pruefung als fest gelten.
-pub fn every_second(g: &Graph) -> Vec<usize> {
+fn every_second(g: &Graph) -> Vec<usize> {
     (1..g.input_types().len()).step_by(2).collect()
 }
 
-struct Loops(Options);
+struct Loops(Lowering);
 
 impl Subject for Loops {
     /// Der Schleifen-Interpreter rundet wie der Graph-Interpreter; von den vorhandenen Schranken
@@ -75,7 +103,7 @@ impl Subject for Loops {
     }
 
     fn run(&mut self, case: &Case) -> Result<Vec<Tensor>, RunError> {
-        let p = lower_fixed(&case.graph, &every_second(&case.graph), self.0).map_err(rejected)?;
+        let p = self.0.program(&case.graph)?;
         for k in &p.kernels {
             if parse_kernel(&k.to_string()).as_ref() != Ok(k) {
                 return Err(rejected(format!("Round-Trip verletzt:\n{k}")));

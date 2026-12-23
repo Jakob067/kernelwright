@@ -83,6 +83,7 @@ pub struct Builder<'a> {
     /// Matrixprodukt der umgebenden Kachel: Knoten, Index, Wert.
     product: Option<(NodeId, Vec<Ix>, ValId)>,
     reductions: Vec<BTreeSet<VarId>>,
+    unroll: i64,
 }
 
 impl<'a> Builder<'a> {
@@ -97,6 +98,7 @@ impl<'a> Builder<'a> {
             lanes: false,
             product: None,
             reductions: Vec::new(),
+            unroll: 1,
         }
     }
 
@@ -124,6 +126,7 @@ impl<'a> Builder<'a> {
     /// Verteilt die Achsen, von denen alle Reduktionen abhaengen, auf Gruppen und Threads bzw.
     /// SIMD-Gruppen. Die uebrigen bleiben innere Schleifen, damit jede Reduktion nur einmal laeuft.
     pub fn parallel(mut self, root: Root, naive: &Naive, s: &Schedule) -> Res<Lowered> {
+        self.unroll = s.unroll;
         let node = self.r.domain(root);
         let dims = self.r.graph.dims(node).to_vec();
         let order: Vec<usize> = (0..dims.len()).filter(|&a| dims[a] != 1).collect();
@@ -140,23 +143,22 @@ impl<'a> Builder<'a> {
             return Ok(naive.lowered.clone());
         }
 
-        let (exec, units) = if self.lanes {
-            (Exec::Simd, (s.threads / LANES).max(1))
+        let exec = if self.lanes {
+            Exec::Simd
         } else {
-            (Exec::Thread(0), s.threads)
+            Exec::Thread(0)
         };
-        let units = units.min(total);
-        let groups = (total + units - 1) / units;
-        let split = (groups > 1).then(|| (self.var(groups, 0), self.var(units, 0)));
-        let linear = self.var(total, 0);
-        let outer_dims: Vec<u64> = outer.iter().map(|&a| dims[a]).collect();
         let mut at = vec![Ix::constant(0); dims.len()];
-        for (&a, i) in outer
-            .iter()
-            .zip(unravel(&Ix::var(linear), &outer_dims, &self.k))
-        {
-            at[a] = i;
-        }
+        let places = if s.block.is_empty() {
+            let units = if self.lanes {
+                (s.threads / LANES).max(1)
+            } else {
+                s.threads
+            };
+            self.rows(&outer, &dims, units.min(total), &mut at)
+        } else {
+            self.blocks(&outer, &dims, &s.block, &mut at)
+        };
         let mut body = self.scoped(false, |b| {
             let mut axes = vec![None; dims.len()];
             let Some((&last, rest)) = inner.split_last().filter(|_| b.lanes) else {
@@ -171,25 +173,93 @@ impl<'a> Builder<'a> {
                 })
             })
         })?;
-        let wrap = |var, exec, body| {
-            vec![Stmt::Loop {
-                var,
-                exec,
-                carries: Vec::new(),
-                body,
-            }]
-        };
-        self.k.body = match split {
-            None => wrap(linear, exec, body),
-            Some((group, unit)) => {
-                let parts = [(&Ix::var(group), units), (&Ix::var(unit), 1)];
-                let ix = Ix::sum(parts, 0, &self.k);
-                let var = linear;
-                body = vec![Stmt::Let { var, ix, body }];
-                wrap(group, Exec::Group(0), wrap(unit, exec, body))
+        for (var, ix) in places.lets.into_iter().rev() {
+            body = vec![Stmt::Let { var, ix, body }];
+        }
+        for (var, exec) in [(places.unit, exec), (places.group, Exec::Group(0))] {
+            if let Some(var) = var {
+                body = vec![Stmt::Loop {
+                    var,
+                    exec,
+                    carries: Vec::new(),
+                    body,
+                }];
             }
-        };
+        }
+        self.k.body = body;
         Ok(self.finish())
+    }
+
+    /// Verteilt die Achsen `outer` zeilenweise: je Gruppe `units` aufeinanderfolgende Elemente.
+    fn rows(&mut self, outer: &[usize], dims: &[u64], units: i64, at: &mut [Ix]) -> Places {
+        let outer_dims: Vec<u64> = outer.iter().map(|&a| dims[a]).collect();
+        let total: i64 = outer_dims.iter().map(|&d| d as i64).product();
+        let groups = (total + units - 1) / units;
+        let split = (groups > 1).then(|| (self.var(groups, 0), self.var(units, 0)));
+        let linear = self.var(total, 0);
+        let index = unravel(&Ix::var(linear), &outer_dims, &self.k);
+        for (&a, i) in outer.iter().zip(index) {
+            at[a] = i;
+        }
+        let Some((group, unit)) = split else {
+            return Places {
+                group: None,
+                unit: Some(linear),
+                lets: Vec::new(),
+            };
+        };
+        let parts = [(&Ix::var(group), units), (&Ix::var(unit), 1)];
+        Places {
+            group: Some(group),
+            unit: Some(unit),
+            lets: vec![(linear, Ix::sum(parts, 0, &self.k))],
+        }
+    }
+
+    /// Verteilt die Achsen `outer` in rechteckigen Bloecken, einer je Gruppe.
+    fn blocks(
+        &mut self,
+        outer: &[usize],
+        dims: &[u64],
+        block: &[(u8, i64)],
+        at: &mut [Ix],
+    ) -> Places {
+        let block: Vec<(usize, i64)> = block
+            .iter()
+            .map(|&(a, n)| (usize::from(a), n))
+            .filter(|(a, _)| outer.contains(a))
+            .map(|(a, n)| (a, n.clamp(1, dims[a] as i64)))
+            .collect();
+        let size = |a: usize| block.iter().find(|b| b.0 == a).map_or(1, |b| b.1);
+        let sizes: Vec<u64> = block.iter().map(|b| b.1 as u64).collect();
+        let counts: Vec<u64> = outer
+            .iter()
+            .map(|&a| dims[a].div_ceil(size(a) as u64))
+            .collect();
+        let (units, groups): (u64, u64) = (sizes.iter().product(), counts.iter().product());
+        let group = (groups > 1).then(|| self.var(groups as i64, 0));
+        let unit = self.var(units as i64, 0);
+        let start = group.map_or(Ix::constant(0), Ix::var);
+        let start = unravel(&start, &counts, &self.k);
+        let within = unravel(&Ix::var(unit), &sizes, &self.k);
+        let mut lets = Vec::new();
+        for ((&a, start), &count) in outer.iter().zip(start).zip(&counts) {
+            let own = block.iter().position(|b| b.0 == a);
+            let own = own.map_or(Ix::constant(0), |i| within[i].clone());
+            let ix = Ix::sum([(&start, size(a)), (&own, 1)], 0, &self.k);
+            at[a] = if count > 1 && size(a) > 1 {
+                let var = self.var(dims[a] as i64, 0);
+                lets.push((var, ix));
+                Ix::var(var)
+            } else {
+                ix
+            };
+        }
+        Places {
+            group,
+            unit: Some(unit),
+            lets,
+        }
     }
 
     /// Rechnet das Matrixprodukt `c` in Kacheln, eine je SIMD-Gruppe, und den Rest des Kernels auf
@@ -222,7 +292,12 @@ impl<'a> Builder<'a> {
         let tile = s.tile.unwrap_or_else(|| default_tile(m, n, groups));
         let (rows, row_tiles) = self.tile_axis(m, tile[0]);
         let (cols, col_tiles) = self.tile_axis(n, tile[1]);
-        let simd = self.var(1, 0);
+        let extent = |v: VarId| self.k.vars[v.index()];
+        let gang = [
+            s.gang[0].clamp(1, extent(row_tiles)),
+            s.gang[1].clamp(1, extent(col_tiles)),
+        ];
+        let simd = self.var(gang[0] * gang[1], 0);
         let mut at = vec![Ix::constant(0); full.len()];
         for (&a, i) in batch
             .iter()
@@ -332,10 +407,21 @@ impl<'a> Builder<'a> {
             b,
             body: element,
         })));
+        let mut places = [(row_tiles, row_tiles), (col_tiles, col_tiles)];
+        if gang != [1, 1] {
+            let within = unravel(&Ix::var(simd), &gang.map(|g| g as u64), &self.k);
+            for (((_, place), gang), within) in places.iter_mut().zip(gang).zip(within) {
+                let var = *place;
+                let count = self.k.vars[var.index()];
+                *place = self.var((count + gang - 1) / gang, 0);
+                let ix = Ix::sum([(&Ix::var(*place), gang), (&within, 1)], 0, &self.k);
+                body = vec![Stmt::Let { var, ix, body }];
+            }
+        }
         let loops = [
             (simd, Exec::Simd),
-            (col_tiles, Exec::Group(0)),
-            (row_tiles, Exec::Group(1)),
+            (places[1].1, Exec::Group(0)),
+            (places[0].1, Exec::Group(1)),
             (group, Exec::Group(2)),
         ];
         for (var, exec) in loops {
@@ -846,7 +932,13 @@ impl<'a> Builder<'a> {
             })
         };
         let Some(size) = block_size(count) else {
-            return self.accumulate(acc, count, Exec::Seq, |b, to, i| one(b, to, &Ix::var(i)));
+            let copies: i64 = count * rest.iter().map(|o| o.n).product::<i64>();
+            let exec = if copies <= self.unroll {
+                Exec::Unroll
+            } else {
+                Exec::Seq
+            };
+            return self.accumulate(acc, count, exec, |b, to, i| one(b, to, &Ix::var(i)));
         };
         let blocks = (count + size - 1) / size;
         self.accumulate(acc, blocks, Exec::Seq, |b, total, outer| {
@@ -899,6 +991,14 @@ impl<'a> Builder<'a> {
         });
         self.def(Val::Acc(to))
     }
+}
+
+/// Verteilung der parallelen Achsen: Variable der Gruppe und des Threads bzw. der SIMD-Gruppe, dazu
+/// die Achsenvariablen, die daraus folgen.
+struct Places {
+    group: Option<VarId>,
+    unit: Option<VarId>,
+    lets: Vec<(VarId, Ix)>,
 }
 
 /// Gewaehlte innere Achse eines Matrixprodukts.

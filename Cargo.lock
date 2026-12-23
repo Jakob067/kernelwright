@@ -89,6 +89,8 @@ dependencies = [
 name = "kw-search"
 version = "0.1.0"
 dependencies = [
+ "kw-ir",
+ "kw-passes",
  "kw-runtime",
 ]
 

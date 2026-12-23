@@ -1,20 +1,19 @@
 use crate::case::Case;
-use crate::subject::{RunError, Subject, every_second, rejected};
+use crate::subject::{Lowering, RunError, Subject, rejected};
 use kw_interp::{Platform, Tensor};
 use kw_ir::Ty;
-use kw_passes::{Options, lower_fixed};
 use kw_runtime::{Backend, Executable, Metal};
 
 /// Rechnet jeden Fall mit frisch abgesenkten Kerneln auf der GPU.
 pub struct Gpu<B: Backend> {
     device: B,
-    options: Options,
+    lowering: Lowering,
 }
 
 impl Gpu<Metal> {
-    pub fn metal(options: Options) -> Result<Self, RunError> {
+    pub fn metal(lowering: Lowering) -> Result<Self, RunError> {
         let device = Metal::new().map_err(|e| RunError::Broken(e.to_string()))?;
-        Ok(Self { device, options })
+        Ok(Self { device, lowering })
     }
 }
 
@@ -24,8 +23,7 @@ impl<B: Backend> Subject for Gpu<B> {
     }
 
     fn run(&mut self, case: &Case) -> Result<Vec<Tensor>, RunError> {
-        let p =
-            lower_fixed(&case.graph, &every_second(&case.graph), self.options).map_err(rejected)?;
+        let p = self.lowering.program(&case.graph)?;
         let types = p.outputs.clone();
         let e = Executable::new(&self.device, p).map_err(rejected)?;
         let bytes = |t: &Ty| t.shape.numel() as usize * t.dtype.size_bytes();

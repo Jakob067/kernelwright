@@ -4,7 +4,7 @@ use super::{
 use crate::graph::{IrError, check_binary, check_compare, check_reduce, check_unary};
 use crate::op::ReduceOp;
 use crate::types::DType;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -328,7 +328,7 @@ impl<'a> Checker<'a> {
     fn placement(&mut self, var: VarId, exec: Exec, alone: bool) -> Res<()> {
         let fail = |reason| Err(KernelError::Placement { var, reason });
         let axis = match exec {
-            Exec::Seq => return Ok(()),
+            Exec::Seq | Exec::Unroll => return Ok(()),
             Exec::Lane => {
                 let mut outer = self.scope.iter().filter_map(|s| s.looped);
                 if !outer.any(|(e, _)| e == Exec::Simd) {
@@ -381,7 +381,7 @@ impl<'a> Checker<'a> {
                 .accs
                 .get(acc.index())
                 .ok_or(KernelError::Unknown("a", acc.0))?;
-            if !matches!(exec, Exec::Seq | Exec::Lane) {
+            if !matches!(exec, Exec::Seq | Exec::Unroll | Exec::Lane) {
                 return fail("Reduktion nur ueber sequenzielle und Lane-Schleifen");
             }
             if opened.contains(&acc) {
@@ -590,7 +590,7 @@ impl<'a> Checker<'a> {
     /// der Adresse lassen sich ihre Terme ablesen, aus denen die Variablen und aus Let-Variablen
     /// wieder deren Bestandteile, bis alle Schleifen bestimmt sind.
     fn injective(&self, at: &Ix) -> bool {
-        let mut known = Vec::new();
+        let mut known = Known::default();
         self.determined(at, &mut known);
         // Eine Variable mit nur einem Wert liegt auch ohne die Adresse fest.
         for s in self
@@ -603,7 +603,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut loops = self.scope.iter().filter(|s| s.looped.is_some());
-        loops.all(|s| self.k.vars[s.var.index()] == 1 || known.contains(&s.var))
+        loops.all(|s| self.k.vars[s.var.index()] == 1 || known.vars.contains(&s.var))
     }
 
     fn definition(&self, v: VarId) -> Option<Ix> {
@@ -612,8 +612,8 @@ impl<'a> Checker<'a> {
         known.or_else(|| self.tiles.get(&v).map(tile))
     }
 
-    /// Ergaenzt die Variablen, die der Wert von `e` eindeutig festlegt.
-    fn determined(&self, e: &Ix, known: &mut Vec<VarId>) {
+    /// Ergaenzt, was der Wert von `e` eindeutig festlegt.
+    fn determined(&self, e: &Ix, known: &mut Known) {
         let mut e = e.clone();
         let digits = loop {
             if let Some(d) = digits(&e).filter(|d| self.readable(d)) {
@@ -626,9 +626,12 @@ impl<'a> Checker<'a> {
             let replace = |v| self.definition(v).unwrap_or_else(|| Ix::var(v));
             e = e.map(&replace, &|v| v, self.k);
         };
+        // Die Stellen einer Variablen duerfen in verschiedenen Ausdruecken stehen: ein Block je Achse
+        // liest von derselben Gruppennummer einmal den Quotienten und einmal den Rest.
+        known.digits.extend(digits.keys().copied());
         for d in digits.keys() {
-            if !known.contains(&d.var) && self.complete(d.var, &digits) {
-                known.push(d.var);
+            if !known.vars.contains(&d.var) && self.complete(d.var, 1, &known.digits) {
+                known.vars.push(d.var);
                 if let Some(e) = self.definition(d.var) {
                     self.determined(&e, known);
                 }
@@ -659,19 +662,24 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// Ergeben die Stellen von `v` zusammen seinen ganzen Wert?
-    fn complete(&self, v: VarId, digits: &BTreeMap<Digit, i64>) -> bool {
-        let mut step = 1i64;
-        while step < self.k.vars[v.index()] {
-            let next = digits.keys().find(|d| d.var == v && d.step == step);
-            match next.map(|d| d.size) {
-                Some(None) => return true,
-                Some(Some(size)) => step = step.saturating_mul(size),
-                None => return false,
-            }
-        }
-        true
+    /// Ergeben bekannte Stellen von `v` ab `step` zusammen seinen ganzen Rest?
+    fn complete(&self, v: VarId, step: i64, digits: &BTreeSet<Digit>) -> bool {
+        step >= self.k.vars[v.index()]
+            || digits
+                .iter()
+                .filter(|d| d.var == v && d.step == step)
+                .any(|d| match d.size {
+                    None => true,
+                    Some(size) => size > 1 && self.complete(v, step.saturating_mul(size), digits),
+                })
     }
+}
+
+/// Was die Adresse eines Stores schon verraten hat.
+#[derive(Default)]
+struct Known {
+    digits: BTreeSet<Digit>,
+    vars: Vec<VarId>,
 }
 
 /// Stelle einer Variablen: (var / step) mod size, ohne `size` der ganze Quotient.

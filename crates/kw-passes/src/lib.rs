@@ -10,10 +10,12 @@ mod fuse;
 mod kernel;
 mod layout;
 mod memory;
+mod problem;
 mod program;
 mod region;
 mod schedule;
 
 pub use cost::estimate;
-pub use program::{LowerError, Options, lower, lower_fixed};
+pub use problem::{Problem, ProblemError};
+pub use program::{LowerError, MAX_THREADS, Options, lower, lower_fixed, lower_planned};
 pub use schedule::Schedule;

@@ -31,6 +31,7 @@ validated() {
 }
 part runtime cargo test --quiet -p kw-runtime --test gpu -- --ignored
 part graphen graphs "$seeds" 5
+part suchraum $kw fuzz --against metal --plans random --seeds "0..$seeds" --jobs 4
 part mutanten $kw mutants --against metal --seeds "0..$seeds" --jobs 4
 part torch.compile $torch Gpu
 part speicherleck .venv/bin/python tests/test_leak.py

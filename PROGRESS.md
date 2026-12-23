@@ -1,6 +1,6 @@
 # Stand
 
-**Etappe:** A, B und C erfüllt (`docs/etappe-a.md`, `docs/etappe-b.md`, `docs/etappe-c.md`). Als Nächstes D (Suchraum, Beam Search). Branch `etappe-c`, nichts gepusht.
+**Etappe:** A, B und C erfüllt (`docs/etappe-a.md`, `docs/etappe-b.md`, `docs/etappe-c.md`). D läuft (`docs/design/03-suche.md`). Branch `etappe-d`, nichts gepusht.
 
 **Umgebung:** MacBook, Apple M5 Pro (6+12 CPU-Kerne, 20 GPU-Kerne), 24 GB, macOS 26.7.3, Metal 4. Rust 1.100.1, Python 3.13.18, torch 2.16.0 mit MPS. Kein Xcode, nur Command Line Tools: `metal` (Offline-Compiler) fehlt, `makeLibrary(source:)` zur Laufzeit funktioniert. Backend ist damit Metal (D13).
 
@@ -11,6 +11,6 @@
 2. CI (`.github/workflows/ci.yml`) ist geschrieben, aber nie gelaufen: kein Push.
 3. ResNet-18 schlägt Eager noch nicht. Dort liegt die Zeit in 3x3-Faltungen mit 7x7 und 14x14 Bildpunkten.
 
-**Nächster Schritt:** Messstand für D: dieselbe Variante zweimal messen muss dieselbe Rangfolge ergeben (Takt der GPU schwankt, Faktor 2 bei kurzen Kerneln).
+**Nächster Schritt:** D: Suchraum und Beam Search stehen und sind gefuzzt. Es fehlen lokaler Speicher (`teilen`), Messstand je Aufgabe, Messdatenbank, Korpus mit mindestens 50 Kerneln, Gate.
 
 **Hinweis:** Lange Downloads von PyPI werden auf diesem Rechner nach rund 12 MB je Verbindung langsam. Große Wheels in 10-MB-Bereichen laden und den SHA-256 prüfen.

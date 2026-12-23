@@ -61,6 +61,7 @@ impl fmt::Display for Exec {
             Self::Simd => f.write_str("simd"),
             Self::Lane => f.write_str("lane"),
             Self::Seq => f.write_str("seq"),
+            Self::Unroll => f.write_str("unroll"),
         }
     }
 }
@@ -353,6 +354,7 @@ impl Parser<'_> {
             let var = self.range(range)?;
             let exec = match exec.split_once('.') {
                 None if exec == "seq" => Exec::Seq,
+                None if exec == "unroll" => Exec::Unroll,
                 None if exec == "simd" => Exec::Simd,
                 None if exec == "lane" => Exec::Lane,
                 Some(("group", a)) => Exec::Group(number(a)?),

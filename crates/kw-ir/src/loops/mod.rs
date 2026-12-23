@@ -52,6 +52,8 @@ pub enum Exec {
     /// innerhalb sequenzieller Schleifen stehen.
     Lane,
     Seq,
+    /// Wie `Seq`, aber der Rumpf steht je Iteration einmal im Quelltext.
+    Unroll,
 }
 
 /// Spuren je SIMD-Gruppe auf jeder Apple-GPU; die Runtime prueft es je Pipeline.
@@ -244,7 +246,7 @@ impl Kernel {
                             Exec::Group(a) => g.groups[usize::from(*a)] = n,
                             Exec::Thread(a) => g.threads[usize::from(*a)] = n,
                             Exec::Simd => g.threads[0] = n * LANES.unsigned_abs(),
-                            Exec::Lane | Exec::Seq => {}
+                            Exec::Lane | Exec::Seq | Exec::Unroll => {}
                         }
                         walk(k, body, g);
                     }
