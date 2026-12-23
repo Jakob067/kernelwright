@@ -155,7 +155,8 @@ impl Ix {
     }
 
     /// Macht aus c*(x mod n) + c*n*(x div n) wieder c*x: setzt x mod n = x - n*(x div n) ein und
-    /// behaelt das Ergebnis nur, wenn es kleiner ist.
+    /// behaelt das Ergebnis nur, wenn es kleiner ist und der Wertebereich nicht waechst. Bleibt
+    /// ein Teil von x div n mit negativem Koeffizienten stehen, waechst er.
     fn recombined(&self, r: &impl Ranges) -> Option<Self> {
         self.terms.iter().find_map(|(a, c)| {
             let Atom::Mod(x, n) = a else { return None };
@@ -168,7 +169,9 @@ impl Ix {
                 (&quotient, c.checked_mul(*n)?.checked_neg()?),
             ];
             let e = Self::raw_sum(parts, 0);
-            (e.size() < self.size()).then_some(e)
+            let (new, old) = (e.range(r), self.range(r));
+            let tight = old.min <= new.min && new.max <= old.max;
+            (tight && e.size() < self.size()).then_some(e)
         })
     }
 
@@ -280,7 +283,7 @@ impl Ix {
         let range = self.range(r);
         if range.within(n) {
             self.clone()
-        } else if range.max <= 0 {
+        } else if n == 1 || range.max <= 0 {
             Self::constant(0)
         } else if range.min >= i128::from(n) - 1 {
             Self::constant(n - 1)
@@ -380,46 +383,86 @@ mod tests {
         ((*s >> 33) as i64) % n
     }
 
-    /// Baut denselben Zufallsausdruck vereinfacht (Ix) und unvereinfacht (Funktion der Belegung).
+    /// Baut denselben Zufallsausdruck vereinfacht (Ix) und unvereinfacht: als Funktion der Belegung
+    /// und als Wertebereich, der Schritt fuer Schritt aus denen der Operanden folgt.
     type Plain = Box<dyn Fn(&[i64]) -> i64>;
-    fn random(s: &mut u64, vars: &Vars, depth: u32) -> (Ix, Plain) {
+    fn random(s: &mut u64, vars: &Vars, depth: u32) -> (Ix, Plain, Interval) {
         let n = vars.0.len() as i64;
         if depth == 0 || next(s, 5) == 0 {
             return match next(s, 6) {
                 0 => {
                     let c = next(s, 30) - 6;
-                    (Ix::constant(c), Box::new(move |_| c))
+                    (Ix::constant(c), Box::new(move |_| c), only(c))
                 }
-                1 => (Ix::data(ValId(0)), Box::new(move |x| x[n as usize])),
+                1 => {
+                    let d = ValId(0);
+                    (Ix::data(d), Box::new(move |x| x[n as usize]), vars.data(d))
+                }
                 _ => {
                     let i = next(s, n) as usize;
-                    (v(i as u32), Box::new(move |x| x[i]))
+                    let var = VarId(i as u32);
+                    (Ix::var(var), Box::new(move |x| x[i]), vars.var(var))
                 }
             };
         }
-        let (a, fa) = random(s, vars, depth - 1);
+        let (a, fa, ra) = random(s, vars, depth - 1);
         let k = [2, 3, 4, 6, 8, 12][next(s, 6) as usize];
+        let top = i128::from(k) - 1;
         match next(s, 6) {
-            0 => (a.div(k, vars), Box::new(move |x| fa(x).div_euclid(k))),
-            1 => (a.rem(k, vars), Box::new(move |x| fa(x).rem_euclid(k))),
-            2 => (a.limit(k, vars), Box::new(move |x| fa(x).clamp(0, k - 1))),
+            0 => {
+                let (min, max) = ra.floors(k);
+                let f = move |x: &[i64]| fa(x).div_euclid(k);
+                (a.div(k, vars), Box::new(f), Interval { min, max })
+            }
+            1 => {
+                let f = move |x: &[i64]| fa(x).rem_euclid(k);
+                let r = Interval { min: 0, max: top };
+                (a.rem(k, vars), Box::new(f), r)
+            }
+            2 => {
+                let f = move |x: &[i64]| fa(x).clamp(0, k - 1);
+                let r = Interval {
+                    min: ra.min.clamp(0, top),
+                    max: ra.max.clamp(0, top),
+                };
+                (a.limit(k, vars), Box::new(f), r)
+            }
             _ => {
-                let (b, fb) = random(s, vars, depth - 1);
+                let (b, fb, rb) = random(s, vars, depth - 1);
                 let (p, q) = (next(s, 25) - 6, next(s, 25) - 6);
                 let e = Ix::sum([(&a, p), (&b, q)], 3, vars);
-                (e, Box::new(move |x| p * fa(x) + q * fb(x) + 3))
+                let ends = |r: Interval, c: i64| {
+                    let (x, y) = (r.min * i128::from(c), r.max * i128::from(c));
+                    (x.min(y), x.max(y))
+                };
+                let (x, y) = (ends(ra, p), ends(rb, q));
+                let r = Interval {
+                    min: x.0 + y.0 + 3,
+                    max: x.1 + y.1 + 3,
+                };
+                (e, Box::new(move |x| p * fa(x) + q * fb(x) + 3), r)
             }
         }
     }
 
-    /// Vereinfachung aendert keinen Wert, und die Bereichsanalyse umfasst jeden.
+    fn only(c: i64) -> Interval {
+        Interval {
+            min: c.into(),
+            max: c.into(),
+        }
+    }
+
+    /// Vereinfachung aendert keinen Wert und macht keinen Bereich weiter; die Bereichsanalyse
+    /// umfasst jeden Wert.
     #[test]
     fn simplification_and_ranges_are_sound() {
         let vars = Vars(vec![12, 4, 5, 1]);
         let mut s = 1;
         for case in 0..20_000 {
-            let (e, plain) = random(&mut s, &vars, 4);
+            let (e, plain, wide) = random(&mut s, &vars, 4);
             let range = e.range(&vars);
+            let tight = wide.min <= range.min && range.max <= wide.max;
+            assert!(tight, "Fall {case}: {e:?} {range:?} statt {wide:?}");
             for _ in 0..12 {
                 let mut x: Vec<i64> = vars.0.iter().map(|&n| next(&mut s, n)).collect();
                 x.push(next(&mut s, 11) - 5);
@@ -442,6 +485,15 @@ mod tests {
         // [3, 4, 5] -> [12, 5] braucht nur noch die beiden aeusseren Achsen gemeinsam.
         let outer = Ix::sum(at[..2].iter().zip([4, 1]), 0, &r);
         assert_eq!(outer, f.div(5, &r));
+    }
+
+    /// Transponierte [2, 2]-Matrix: 2*(f mod 2) + f div 2 laesst sich nicht zu 2*f - 3*(f div 2)
+    /// "vereinfachen", dessen Bereich ist -3..=6 statt 0..=3.
+    #[test]
+    fn partial_recombination_would_lose_the_range() {
+        let r = Vars(vec![4]);
+        let e = Ix::sum([(&v(0).rem(2, &r), 2), (&v(0).div(2, &r), 1)], 0, &r);
+        assert_eq!(e.range(&r), Interval { min: 0, max: 3 });
     }
 
     #[test]

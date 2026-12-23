@@ -1,5 +1,7 @@
 use crate::index::{gather_sources, reduce_groups, view_sources};
+use crate::loops::MemoryError;
 use crate::tensor::{Tensor, TensorError};
+use kw_ir::loops::{Acc, ProgramError};
 use kw_ir::{
     BinaryOp, CmpOp, Composite, DType, FloatFormat, Graph, IrError, NodeId, Op, ReduceOp, Scalar,
     Ty, UnaryOp, VerifyError, ViewOp, int_to_f64_odd, lower_composite, verify,
@@ -24,6 +26,9 @@ pub enum InterpError {
         index: i64,
         bound: u64,
     },
+    /// Schleifen-IR: Verletzung, die der Verifier haette ablehnen muessen.
+    Program(ProgramError),
+    Memory(MemoryError),
     /// Operation auf einem Datentyp, den der Verifier haette ablehnen muessen.
     DType {
         op: &'static str,
@@ -46,6 +51,8 @@ impl fmt::Display for InterpError {
             Self::IndexOutOfRange { index, bound } => {
                 write!(f, "Index {index} nicht in 0..{bound}")
             }
+            Self::Program(e) => write!(f, "ungueltiges Programm: {e}"),
+            Self::Memory(e) => write!(f, "{e}"),
             Self::DType { op, dtype } => write!(f, "{op} auf {dtype}"),
         }
     }
@@ -61,6 +68,11 @@ impl From<TensorError> for InterpError {
 impl From<IrError> for InterpError {
     fn from(e: IrError) -> Self {
         Self::Ir(e)
+    }
+}
+impl From<ProgramError> for InterpError {
+    fn from(e: ProgramError) -> Self {
+        Self::Program(e)
     }
 }
 impl From<VerifyError> for InterpError {
@@ -249,7 +261,7 @@ pub(crate) fn binary_f64(o: BinaryOp, a: f64, b: f64) -> f64 {
     }
 }
 
-fn unary(o: UnaryOp, a: Scalar) -> Res<Scalar> {
+pub(crate) fn unary(o: UnaryOp, a: Scalar) -> Res<Scalar> {
     match (o, a) {
         (UnaryOp::Not, Scalar::Bool(x)) => Ok(Scalar::Bool(!x)),
         (UnaryOp::Neg, Scalar::I32(x)) => Ok(Scalar::I32(x.wrapping_neg())),
@@ -266,7 +278,7 @@ fn unary(o: UnaryOp, a: Scalar) -> Res<Scalar> {
     }
 }
 
-fn binary(o: BinaryOp, a: Scalar, b: Scalar) -> Res<Scalar> {
+pub(crate) fn binary(o: BinaryOp, a: Scalar, b: Scalar) -> Res<Scalar> {
     macro_rules! int {
         ($x:expr, $y:expr, $v:path) => {
             match o {
@@ -299,7 +311,7 @@ fn binary(o: BinaryOp, a: Scalar, b: Scalar) -> Res<Scalar> {
     })
 }
 
-fn compare(o: CmpOp, a: Scalar, b: Scalar) -> Res<bool> {
+pub(crate) fn compare(o: CmpOp, a: Scalar, b: Scalar) -> Res<bool> {
     fn on<T: PartialOrd>(o: CmpOp, a: T, b: T) -> bool {
         match o {
             CmpOp::Eq => a == b,
@@ -325,7 +337,7 @@ fn compare(o: CmpOp, a: Scalar, b: Scalar) -> Res<bool> {
 
 /// Float -> Integer schneidet ab; ausserhalb des Zielbereichs und fuer NaN ist das Ergebnis nicht
 /// spezifiziert (hier: saettigend, NaN -> 0). `bounds` meldet solche Elemente als unentscheidbar.
-fn cast(d: DType, a: Scalar) -> Res<Scalar> {
+pub(crate) fn cast(d: DType, a: Scalar) -> Res<Scalar> {
     enum Num {
         Int(i64),
         Float(f64),
@@ -359,24 +371,20 @@ fn reduce(op: ReduceOp, d: DType, xs: impl Iterator<Item = Scalar>) -> Res<Scala
             xs.filter_map(Scalar::as_float).fold(0.0, |s, x| s + x),
         );
     }
-    let (start, f) = match (op, d) {
-        (ReduceOp::Sum, DType::I32) => (Scalar::I32(0), BinaryOp::Add),
-        (ReduceOp::Sum, DType::I64) => (Scalar::I64(0), BinaryOp::Add),
-        (ReduceOp::Max, DType::I32) => (Scalar::I32(i32::MIN), BinaryOp::Max),
-        (ReduceOp::Max, DType::I64) => (Scalar::I64(i64::MIN), BinaryOp::Max),
-        (ReduceOp::Max, _) if d.is_float() => {
-            (float(op.name(), d, f64::NEG_INFINITY)?, BinaryOp::Max)
-        }
-        _ => {
-            return Err(InterpError::DType {
-                op: op.name(),
-                dtype: d,
-            });
-        }
-    };
-    let mut acc = start;
+    let mut acc = Acc { op, dtype: d }.neutral().ok_or(InterpError::DType {
+        op: op.name(),
+        dtype: d,
+    })?;
     for x in xs {
-        acc = binary(f, acc, x)?;
+        acc = binary(folding(op), acc, x)?;
     }
     Ok(acc)
+}
+
+/// Verknuepfung, mit der eine Reduktion das naechste Element aufnimmt.
+pub(crate) fn folding(op: ReduceOp) -> BinaryOp {
+    match op {
+        ReduceOp::Sum => BinaryOp::Add,
+        ReduceOp::Max => BinaryOp::Max,
+    }
 }

@@ -16,6 +16,7 @@ path = "src/lib.rs"
 [dependencies]
 kw-interp = { path = "../kw-interp" }
 kw-ir = { path = "../kw-ir" }
+kw-passes = { path = "../kw-passes" }
 
 [lints]
 workspace = true

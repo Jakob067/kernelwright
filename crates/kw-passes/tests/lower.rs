@@ -1,0 +1,237 @@
+//! Struktur und Sonderfaelle der Absenkung. Ob die Werte stimmen, prueft im Grossen
+//! `kw fuzz --against loops`.
+#![allow(clippy::unwrap_used)]
+
+use kw_interp::{Platform, Tensor, bounds, eval, run_program};
+use kw_ir::loops::{Exec, Kernel, Program, Slot, Stmt, verify_kernel};
+use kw_ir::{DType, Graph, Scalar, Ty, parse, verify};
+use kw_passes::{LowerError, Options, lower, parallelize};
+
+const SEQUENTIAL: Options = Options { parallelize: false };
+
+fn graph(text: &str) -> Graph {
+    let g = parse(text).unwrap();
+    verify(&g).unwrap();
+    g
+}
+
+fn program(text: &str) -> Program {
+    lower(&graph(text), SEQUENTIAL).unwrap()
+}
+
+fn slots(p: &Program) -> Vec<Slot> {
+    p.buffers.iter().map(|b| b.slot).collect()
+}
+
+/// Rechnet beide Varianten der Absenkung und vergleicht mit dem Graph-Interpreter.
+fn agrees(g: &Graph, inputs: &[Tensor]) {
+    let values = eval(g, inputs).unwrap();
+    let allowed = bounds(g, &values, Platform::TorchCpu).unwrap();
+    for parallelize in [false, true] {
+        let p = lower(g, Options { parallelize }).unwrap();
+        let got = run_program(&p, inputs).unwrap();
+        for (t, o) in got.iter().zip(g.outputs()) {
+            let want = values[o.index()].data();
+            for (i, (w, v)) in want.iter().zip(t.data()).enumerate() {
+                let b = allowed[o.index()][i];
+                assert!(b.admits(*w, *v), "Element {i}: {w:?} {v:?} {b:?}");
+            }
+        }
+    }
+}
+
+fn floats(dims: &[u64], f: impl Fn(usize) -> f32) -> Tensor {
+    let ty = Ty::new(DType::F32, dims);
+    let n = ty.shape.numel() as usize;
+    Tensor::new(ty, (0..n).map(|i| Scalar::f32(f(i))).collect()).unwrap()
+}
+
+#[test]
+fn matmul_is_one_kernel_without_a_product_buffer() {
+    let p = program(
+        "%0 = input 0 : f32[8, 16]\n%1 = input 1 : f32[16, 4]\n\
+         %2 = matmul %0, %1 : f32[8, 4]\nreturn %2",
+    );
+    assert_eq!(slots(&p), [Slot::Input(0), Slot::Input(1), Slot::Output(0)]);
+    assert_eq!(
+        p.kernels[0].to_string(),
+        "\
+kernel {
+  m0 = buffer f32[128]
+  m1 = buffer f32[64]
+  m2 = buffer mut f32[32]
+  a0 = reduce.sum f32
+  for i0 in 0..8 seq {
+    for i1 in 0..4 seq {
+      for i2 in 0..16 seq carries a0 {
+        %0 = load m0[i0*16 + i2] : f32
+        %1 = load m1[i1 + i2*4] : f32
+        %2 = mul %0, %1 : f32
+        a0 <- %2
+      }
+      %3 = read a0 : f32
+      m2[i0*4 + i1] <- %3
+    }
+  }
+}
+"
+    );
+}
+
+#[test]
+fn outputs_share_a_buffer_only_through_reshape() {
+    let p = program(
+        "%0 = input 0 : f32[2, 3]\n%1 = exp %0 : f32[2, 3]\n%2 = reshape %1 : f32[6]\n\
+         %3 = permute perm=[1, 0] %1 : f32[3, 2]\n%4 = const 2.0 : f32[]\n%5 = sin %0 : f32[2, 3]\n\
+         return %2, %1, %3, %0, %4",
+    );
+    // %2 liegt im Puffer von %1; Wiederholung, Permutation, Eingabe und Konstante sind Kopien.
+    // %5 wird nicht gelesen und nicht gerechnet.
+    let want: Vec<_> = [Slot::Input(0)]
+        .into_iter()
+        .chain((0..5).map(Slot::Output))
+        .collect();
+    assert_eq!(slots(&p), want);
+    let args: Vec<_> = p.launches.iter().map(|l| l.args.clone()).collect();
+    assert_eq!(
+        args,
+        [vec![0, 1], vec![1, 2], vec![1, 3], vec![0, 4], vec![5]]
+    );
+}
+
+#[test]
+fn equal_kernels_are_compiled_once() {
+    let p = program(
+        "%0 = input 0 : f32[4]\n%1 = exp %0 : f32[4]\n%2 = exp %1 : f32[4]\n\
+         %3 = exp %2 : f32[4]\nreturn %3",
+    );
+    assert_eq!((p.kernels.len(), p.launches.len()), (1, 3));
+}
+
+#[test]
+fn empty_tensors_need_no_kernel_but_empty_sums_are_zero() {
+    let g = graph(
+        "%0 = input 0 : f32[0, 3]\n%1 = exp %0 : f32[0, 3]\n%2 = reduce.sum axes=[0] %0 : f32[3]\n\
+         %3 = pad lo=[1, 0] hi=[1, 0] value=-0.5 %0 : f32[2, 3]\nreturn %1, %2, %3",
+    );
+    let p = lower(&g, SEQUENTIAL).unwrap();
+    assert_eq!(p.launches.len(), 2);
+    let out = run_program(&p, &[floats(&[0, 3], |_| 0.0)]).unwrap();
+    assert!(out[0].data().is_empty());
+    assert_eq!(out[1].data(), [Scalar::f32(0.0); 3]);
+    assert_eq!(out[2].data(), [Scalar::f32(-0.5); 6]);
+}
+
+/// 0 + x ist nicht x: aus -0.0 wird +0.0, auch wenn nur ueber Einsen summiert wird.
+#[test]
+fn sum_over_unit_axes_clears_the_sign_of_zero() {
+    let g = graph("%0 = input 0 : f32[1, 2]\n%1 = reduce.sum axes=[0] %0 : f32[2]\nreturn %1");
+    let p = lower(&g, SEQUENTIAL).unwrap();
+    let out = run_program(&p, &[floats(&[1, 2], |_| -0.0)]).unwrap();
+    assert_eq!(out[0].data(), [Scalar::f32(0.0); 2]);
+}
+
+/// D8 erlaubt min(n - 1, 4*Wurzel(n)) Rundungen. Gleiche Werte sind der unguenstige Fall: die
+/// Zwischensumme waechst, und jede Rundung geht in dieselbe Richtung.
+#[test]
+fn long_sums_of_equal_values_stay_within_the_bound() {
+    for n in [17, 18, 255, 256, 1000, 4097, 1 << 17, (1 << 20) + 3] {
+        let g = graph(&format!(
+            "%0 = input 0 : f32[{n}]\n%1 = reduce.sum axes=[0] %0 : f32[]\nreturn %1"
+        ));
+        agrees(&g, &[floats(&[n], |_| 0.1)]);
+    }
+}
+
+/// Groesste Zahl von Rundungen, die ein Summand durchlaeuft: je Akkumulator eine Addition pro
+/// Durchlauf, die erste (0 + x) ist exakt.
+fn depth(k: &Kernel, body: &[Stmt]) -> i64 {
+    body.iter()
+        .map(|s| match s {
+            Stmt::Loop {
+                var, carries, body, ..
+            } if !carries.is_empty() => k.vars[var.index()] - 1 + depth(k, body),
+            Stmt::Loop { body, .. } | Stmt::Let { body, .. } => depth(k, body),
+            _ => 0,
+        })
+        .sum()
+}
+
+#[test]
+fn summation_depth_meets_the_tolerance() {
+    let shapes = (2..2000)
+        .chain([4095, 4096, 4097, 1 << 20, (1 << 21) - 1, 1 << 30])
+        .map(|n| vec![n])
+        .chain([
+            vec![16, 16],
+            vec![2; 10],
+            vec![17, 2],
+            vec![100, 3, 40],
+            vec![16; 5],
+        ]);
+    for dims in shapes {
+        let axes: Vec<_> = (0..dims.len()).collect();
+        let g = graph(&format!(
+            "%0 = input 0 : f32{dims:?}\n%1 = reduce.sum axes={axes:?} %0 : f32[]\nreturn %1"
+        ));
+        let n: u64 = dims.iter().product();
+        let p = lower(&g, SEQUENTIAL).unwrap();
+        let d = depth(&p.kernels[0], &p.kernels[0].body);
+        let allowed = (n as f64 - 1.0).min(4.0 * (n as f64).sqrt());
+        assert!(d as f64 <= allowed, "{dims:?}: {d} > {allowed}");
+    }
+}
+
+#[test]
+fn schedule_covers_the_iteration_space() {
+    for n in [1, 2, 255, 256, 257, 512, 1000] {
+        let g = graph(&format!(
+            "%0 = input 0 : f32[{n}, 3]\n%1 = permute perm=[1, 0] %0 : f32[3, {n}]\n\
+             %2 = exp %1 : f32[3, {n}]\nreturn %2"
+        ));
+        agrees(&g, &[floats(&[n, 3], |i| i as f32 * 0.01)]);
+        let k = &lower(&g, Options::default()).unwrap().kernels[0];
+        let grid = k.grid();
+        assert!(grid.threads[0] <= 256);
+        assert!(grid.groups[0] * grid.threads[0] >= 3 * n);
+        assert!((grid.groups[0] - 1) * grid.threads[0] < 3 * n);
+    }
+}
+
+/// Elementweise Kernel brauchen nach dem Zusammenfassen der Schleifen keine Division mehr.
+#[test]
+fn collapsed_elementwise_kernels_have_linear_indices() {
+    let p = lower(
+        &graph("%0 = input 0 : f32[7, 11, 13]\n%1 = exp %0 : f32[7, 11, 13]\nreturn %1"),
+        Options::default(),
+    )
+    .unwrap();
+    let text = p.kernels[0].to_string();
+    assert!(
+        text.contains("load m0[i2]") && text.contains("m1[i2] <-"),
+        "{text}"
+    );
+    assert!(!text.contains("div("), "{text}");
+}
+
+#[test]
+fn full_reductions_stay_sequential() {
+    let g = graph("%0 = input 0 : f32[9]\n%1 = reduce.max axes=[0] %0 : f32[]\nreturn %1");
+    let k = &lower(&g, SEQUENTIAL).unwrap().kernels[0];
+    assert_eq!(&parallelize(k), k);
+    let parallel = |s: &Stmt| matches!(s, Stmt::Loop { exec, .. } if *exec != Exec::Seq);
+    assert!(!k.body.iter().any(parallel));
+    verify_kernel(k).unwrap();
+}
+
+#[test]
+fn impossible_graphs_are_typed_errors() {
+    let big = "%0 = input 0 : f32[1048576, 1]\n\
+               %1 = expand %0 : f32[1048576, 2097152]\nreturn %1";
+    let e = lower(&graph(big), SEQUENTIAL).unwrap_err();
+    assert_eq!(e, LowerError::TooLarge(1 << 41));
+    let empty = "%0 = input 0 : f32[0, 2]\n%1 = input 1 : i64[3]\n\
+                 %2 = gather axis=0 %0, %1 : f32[3, 2]\nreturn %2";
+    let e = lower(&graph(empty), SEQUENTIAL).unwrap_err();
+    assert!(matches!(e, LowerError::GatherFromEmpty(_)), "{e}");
+}

@@ -2,18 +2,24 @@ use kw_cli::case::Case;
 use kw_cli::fuzz::{Config, Failure, Verdict, judge, run};
 use kw_cli::generate::generate;
 use kw_cli::mutate::MUTANTS;
-use kw_cli::oracle::Oracle;
+use kw_cli::subject::Against;
 use kw_ir::Op;
+use kw_passes::{Options, lower};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "\
-kw fuzz    [--seeds A..B] [--jobs N]   Zufallsgraphen gegen PyTorch; Gate A ist --seeds 0..10000
+kw fuzz    [--seeds A..B] [--jobs N]   Zufallsgraphen gegen den Interpreter; Gate A ist --seeds 0..10000
 kw mutants [--seeds A..B] [--jobs N]   jeder absichtliche Fehler muss gefunden werden
 kw replay  DATEI...                    gespeicherte Faelle erneut pruefen (tests/cases)
 kw show    SEED                        Fall zu einem Seed ausgeben
-Optionen: --python PFAD (.venv/bin/python), --oracle PFAD (tests/oracle.py)";
+kw kernels SEED|DATEI                  abgesenkte Kernel ausgeben
+Optionen:
+  --against torch|loops                Gegenseite: PyTorch auf der CPU (Standard) oder die
+                                       abgesenkte Schleifen-IR im Interpreter
+  --skip parallelize                   Pass weglassen, der die Schleifen auf Threads verteilt
+  --python PFAD, --oracle PFAD         fuer torch: .venv/bin/python, tests/oracle.py";
 
 /// Hoechstanteil unentscheidbarer Elemente je Lauf (DECISIONS.md, D8).
 const MAX_UNDECIDABLE: f64 = 0.01;
@@ -32,12 +38,13 @@ fn main() -> ExitCode {
 
 fn command(args: &[String]) -> Result<bool, String> {
     let (name, rest) = args.split_first().ok_or(USAGE)?;
+    let (mut python, mut script) = (".venv/bin/python".into(), "tests/oracle.py".into());
+    let (mut against, mut options) = ("torch", Options::default());
     let mut cfg = Config {
         seeds: 0..1000,
         // Darueber hinaus landen Prozesse auf den Effizienzkernen und bremsen den Rechner.
         jobs: std::thread::available_parallelism().map_or(1, |n| n.get().min(6)),
-        python: PathBuf::from(".venv/bin/python"),
-        script: PathBuf::from("tests/oracle.py"),
+        against: Against::Loops(options),
         max_failures: 10,
     };
     let mut positional = Vec::new();
@@ -52,12 +59,22 @@ fn command(args: &[String]) -> Result<bool, String> {
                 cfg.seeds = num(from)?..num(to)?;
             }
             "--jobs" => cfg.jobs = value()?.parse().map_err(|_| "--jobs N")?,
-            "--python" => cfg.python = value()?.into(),
-            "--oracle" => cfg.script = value()?.into(),
+            "--python" => python = value()?.into(),
+            "--oracle" => script = value()?.into(),
+            "--against" => against = value()?,
+            "--skip" => match value()?.as_str() {
+                "parallelize" => options.parallelize = false,
+                p => return Err(format!("Pass '{p}' unbekannt oder nicht abschaltbar")),
+            },
             s if s.starts_with("--") => return Err(format!("Option {s} unbekannt\n{USAGE}")),
             s => positional.push(s.to_owned()),
         }
     }
+    cfg.against = match against {
+        "torch" => Against::Torch { python, script },
+        "loops" => Against::Loops(options),
+        a => return Err(format!("Gegenseite '{a}' unbekannt")),
+    };
     match (name.as_str(), positional.as_slice()) {
         ("fuzz", []) => fuzz(&cfg),
         ("mutants", []) => mutants(&cfg),
@@ -67,8 +84,31 @@ fn command(args: &[String]) -> Result<bool, String> {
             print!("{}", generate(seed)?.to_text());
             Ok(true)
         }
+        ("kernels", [what]) => {
+            let case = match what.parse() {
+                Ok(seed) => generate(seed)?,
+                Err(_) => load(what)?,
+            };
+            let p = lower(&case.graph, options).map_err(|e| e.to_string())?;
+            print!("{}", case.graph);
+            for (i, b) in p.buffers.iter().enumerate() {
+                println!("Puffer {i}: {}[{}] {:?}", b.dtype, b.len, b.slot);
+            }
+            for l in &p.launches {
+                println!("Kernel {} auf {:?}", l.kernel, l.args);
+            }
+            for (i, k) in p.kernels.iter().enumerate() {
+                print!("\n# {i}\n{k}");
+            }
+            Ok(true)
+        }
         _ => Err(USAGE.into()),
     }
+}
+
+fn load(file: &str) -> Result<Case, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    Case::from_text(&text).map_err(|e| format!("{file}: {e}"))
 }
 
 fn describe(v: &Verdict) -> String {
@@ -180,12 +220,10 @@ fn mutants(cfg: &Config) -> Result<bool, String> {
 }
 
 fn replay(cfg: &Config, files: &[String]) -> Result<bool, String> {
-    let mut oracle = Oracle::spawn(&cfg.python, &cfg.script).map_err(|e| e.to_string())?;
+    let mut subject = cfg.against.spawn().map_err(|e| e.to_string())?;
     let mut ok = true;
     for file in files {
-        let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-        let case = Case::from_text(&text).map_err(|e| format!("{file}: {e}"))?;
-        let v = judge(&case, &mut oracle, None).map_err(|e| e.to_string())?;
+        let v = judge(&load(file)?, subject.as_mut(), None).map_err(|e| e.to_string())?;
         println!("{file}: {}", describe(&v));
         ok &= matches!(v, Verdict::Pass(_));
     }

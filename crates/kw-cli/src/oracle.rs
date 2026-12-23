@@ -1,5 +1,6 @@
 use crate::case::Case;
-use kw_interp::Tensor;
+use crate::subject::{RunError, Subject};
+use kw_interp::{Platform, Tensor};
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -14,67 +15,26 @@ pub struct Oracle {
     stdout: ChildStdout,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum OracleError {
-    /// Prozess oder Protokoll defekt; der Lauf muss abbrechen.
-    Process(String),
-    /// PyTorch hat den Graphen abgelehnt; zaehlt als Fehlschlag dieses Graphen.
-    Torch(String),
-}
-
-impl fmt::Display for OracleError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Process(m) => write!(f, "Orakel-Prozess: {m}"),
-            Self::Torch(m) => write!(f, "PyTorch: {m}"),
-        }
-    }
-}
-
-impl std::error::Error for OracleError {}
-
-impl From<io::Error> for OracleError {
-    fn from(e: io::Error) -> Self {
-        Self::Process(e.to_string())
-    }
+fn broken(e: impl fmt::Display) -> RunError {
+    RunError::Broken(format!("Orakel-Prozess: {e}"))
 }
 
 impl Oracle {
-    pub fn spawn(python: &Path, script: &Path) -> Result<Self, OracleError> {
+    pub fn spawn(python: &Path, script: &Path) -> Result<Self, RunError> {
         let mut child = Command::new(python)
             .arg(script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .map_err(|e| OracleError::Process(format!("{}: {e}", python.display())))?;
+            .map_err(|e| broken(format!("{}: {e}", python.display())))?;
         match (child.stdin.take(), child.stdout.take()) {
             (Some(stdin), Some(stdout)) => Ok(Self {
                 child,
                 stdin,
                 stdout,
             }),
-            _ => Err(OracleError::Process("keine Pipes".into())),
+            _ => Err(broken("keine Pipes")),
         }
-    }
-
-    pub fn run(&mut self, case: &Case) -> Result<Vec<Tensor>, OracleError> {
-        self.send(case.graph.to_string().as_bytes())?;
-        for t in &case.inputs {
-            self.send(&t.to_bytes())?;
-        }
-        self.stdin.flush()?;
-        if self.receive()? != b"ok" {
-            let m = self.receive()?;
-            return Err(OracleError::Torch(String::from_utf8_lossy(&m).into_owned()));
-        }
-        let mut out = Vec::new();
-        for &o in case.graph.outputs() {
-            let bytes = self.receive()?;
-            let t = Tensor::from_bytes(case.graph.ty(o).clone(), &bytes)
-                .map_err(|e| OracleError::Process(e.to_string()))?;
-            out.push(t);
-        }
-        Ok(out)
     }
 
     fn send(&mut self, b: &[u8]) -> io::Result<()> {
@@ -89,6 +49,32 @@ impl Oracle {
         let mut b = vec![0; u32::from_le_bytes(n) as usize];
         self.stdout.read_exact(&mut b)?;
         Ok(b)
+    }
+}
+
+impl Subject for Oracle {
+    fn platform(&self) -> Platform {
+        Platform::TorchCpu
+    }
+
+    fn run(&mut self, case: &Case) -> Result<Vec<Tensor>, RunError> {
+        self.send(case.graph.to_string().as_bytes())
+            .map_err(broken)?;
+        for t in &case.inputs {
+            self.send(&t.to_bytes()).map_err(broken)?;
+        }
+        self.stdin.flush().map_err(broken)?;
+        if self.receive().map_err(broken)? != b"ok" {
+            let m = self.receive().map_err(broken)?;
+            let m = String::from_utf8_lossy(&m);
+            return Err(RunError::Rejected(format!("PyTorch: {m}")));
+        }
+        let mut out = Vec::new();
+        for &o in case.graph.outputs() {
+            let bytes = self.receive().map_err(broken)?;
+            out.push(Tensor::from_bytes(case.graph.ty(o).clone(), &bytes).map_err(broken)?);
+        }
+        Ok(out)
     }
 }
 

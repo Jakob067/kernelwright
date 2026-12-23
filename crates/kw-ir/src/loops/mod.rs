@@ -62,6 +62,23 @@ pub struct Acc {
     pub dtype: DType,
 }
 
+impl Acc {
+    /// Startwert: +0 bzw. der kleinste Wert. `None` auf Datentypen, die der Verifier ablehnt.
+    pub fn neutral(self) -> Option<Scalar> {
+        let x = match self.op {
+            ReduceOp::Sum => 0.0,
+            ReduceOp::Max => f64::NEG_INFINITY,
+        };
+        match (self.op, self.dtype) {
+            (ReduceOp::Sum, DType::I32) => Some(Scalar::I32(0)),
+            (ReduceOp::Sum, DType::I64) => Some(Scalar::I64(0)),
+            (ReduceOp::Max, DType::I32) => Some(Scalar::I32(i32::MIN)),
+            (ReduceOp::Max, DType::I64) => Some(Scalar::I64(i64::MIN)),
+            (_, d) => Scalar::from_f64(d, x),
+        }
+    }
+}
+
 /// SSA-Wert. Durch `Stmt::Def` an eine Stelle gebunden, Loads sind damit gegen Stores geordnet.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Val {

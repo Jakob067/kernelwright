@@ -14,11 +14,18 @@ docs/design/check.sh > "$log/2-entwurf" 2>&1 & pids+=($!)
 target/release/kw replay tests/cases/*.txt > "$log/3-faelle" 2>&1 & pids+=($!)
 target/release/kw mutants --jobs 4 --seeds 0..10000 > "$log/4-mutanten" 2>&1 & pids+=($!)
 target/release/kw fuzz --jobs 4 --seeds "0..${1:-10000}" > "$log/5-fuzz" 2>&1 & pids+=($!)
+# Absenkung in Schleifen, sequenziell interpretiert: mit und ohne den abschaltbaren Pass.
+{ target/release/kw replay --against loops tests/cases/*.txt &&
+  target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" &&
+  target/release/kw fuzz --against loops --jobs 2 --seeds "0..${1:-10000}" --skip parallelize
+} > "$log/6-schleifen" 2>&1 & pids+=($!)
 rc=0
 for p in "${pids[@]}"; do wait "$p" || rc=1; done
 sed -i.bak 's/^test result/  test result/' "$log/1-tests"
 grep -E 'test result|FAILED|panicked|error' "$log/1-tests" | grep -v ' 0 passed' || true
 tail -n 1 "$log/2-entwurf"
 cat "$log/3-faelle" "$log/4-mutanten" "$log/5-fuzz"
+echo "--- Schleifen-IR gegen Graph-Interpreter"
+grep -vE '^  |^unentscheidbar|^verglichene' "$log/6-schleifen" || true
 [ $rc -eq 0 ] && echo "ALLES GRUEN" || echo "FEHLGESCHLAGEN"
 exit $rc

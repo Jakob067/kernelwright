@@ -8,3 +8,4 @@ pub mod mutate;
 pub mod oracle;
 pub mod rng;
 pub mod shrink;
+pub mod subject;

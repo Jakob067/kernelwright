@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "kw-interp",
  "kw-ir",
+ "kw-passes",
 ]
 
 [[package]]
@@ -20,3 +21,11 @@ dependencies = [
 [[package]]
 name = "kw-ir"
 version = "0.1.0"
+
+[[package]]
+name = "kw-passes"
+version = "0.1.0"
+dependencies = [
+ "kw-interp",
+ "kw-ir",
+]
