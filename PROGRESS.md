@@ -12,6 +12,7 @@
 3. Schmale Matrixprodukte (1x1-Faltungen) sind langsamer als Apples Bibliothek; Zahlen in `docs/etappe-f.md`.
 4. Die Fusion nutzt noch die handgeschriebene Schätzung, nicht das gelernte Kostenmodell.
 5. Nicht unterstützt: exakte GELU (`erf`), `avg_pool2d`, SDPA mit gruppierten Köpfen.
+6. Die Suche läuft nur für die Modelle aus `bench/models.py`. Für eigene Modelle fehlt ein Befehl, der den Graphen schreibt.
 
 **Nächster Schritt:** keiner geplant.
 
