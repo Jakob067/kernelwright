@@ -2,7 +2,9 @@
 name = "kw-passes"
 version.workspace = true
 edition.workspace = true
+description = "Fusion, Speicherlage und Speicherplan: Graph-IR -> Schleifen-IR"
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

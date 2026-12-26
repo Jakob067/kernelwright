@@ -2,7 +2,9 @@
 name = "kw-ir"
 version.workspace = true
 edition.workspace = true
+description = "Graph-IR und Schleifen-IR mit Verifier und Textform"
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [lints]

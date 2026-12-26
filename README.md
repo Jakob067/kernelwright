@@ -24,9 +24,19 @@ Gemessen auf einem M5 Pro mit PyTorch 2.16.0 in f32, mit festen Shapes und zufä
 
 Alle Messwerte stehen im [Bericht](docs/etappe-f.md), auch die Kernel, bei denen Inductor schneller ist.
 
+## Installieren
+
+Nur das Backend, für Python 3.13 auf einem Mac mit Apple-Chip und macOS 26. Rust braucht es dafür nicht:
+
+```bash
+pip install https://github.com/Jakob067/kernelwright/releases/download/v0.1.0/kernelwright-0.1.0-cp313-cp313-macosx_26_0_arm64.whl
+```
+
+Das zieht PyTorch 2.16 nach. Die Suche, die Tests und die Messungen brauchen das Repo.
+
 ## Ausprobieren
 
-Nötig sind ein Mac mit Apple-Chip und macOS 26, Rust (getestet mit 1.100.1) und [uv](https://docs.astral.sh/uv/). Xcode braucht es nicht, die Command Line Tools reichen.
+Aus dem Quelltext. Nötig sind ein Mac mit Apple-Chip und macOS 26, Rust (getestet mit 1.100.1) und [uv](https://docs.astral.sh/uv/). Xcode braucht es nicht, die Command Line Tools reichen.
 
 ```bash
 git clone https://github.com/Jakob067/kernelwright.git
@@ -116,4 +126,4 @@ Zur Kontrolle der Tests selbst gibt es 14 absichtlich eingebaute Fehler, die all
 
 ## Lizenz
 
-[MIT](LICENSE)
+[MIT](LICENSE). Die Lizenzen der im Python-Modul mitgelinkten Bibliotheken stehen in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

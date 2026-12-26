@@ -2,7 +2,9 @@
 name = "kw-cost"
 version.workspace = true
 edition.workspace = true
+description = "Gelerntes Kostenmodell fuer die Suche"
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

@@ -2,7 +2,9 @@
 name = "kw-cli"
 version.workspace = true
 edition.workspace = true
+description = "Programm kw: Differenztests, Suche, Messungen"
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [[bin]]

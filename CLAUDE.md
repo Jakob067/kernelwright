@@ -23,6 +23,8 @@ uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r tests
 ./check.sh                                       # alles vor einem Commit ohne GPU, enthaelt Gate A (ca. 20 s)
 ./check-gpu.sh                                   # alles mit GPU, enthaelt Gate B (ca. 30 s)
 crates/kw-python/build.sh                        # Python-Modul bauen, danach PYTHONPATH=crates/kw-python/python
+crates/kw-python/wheel.sh                        # Wheel zum Weitergeben nach dist/
+python3 crates/kw-python/licenses.py             # THIRD-PARTY-LICENSES.txt neu schreiben, wenn sich Abhaengigkeiten aendern
 .venv/bin/python tests/test_torch.py Mapping     # ATen -> Graph-IR ohne GPU; ohne Argument auch die GPU-Tests
 target/release/kw judge FALL AUSGABEN            # fremde Ausgaben gegen die Schranken eines Falls pruefen
 .venv/bin/python bench/gate_c.py                 # Gate C: Kernelzahl, Speicher, Laufzeit je Modell (ca. 65 s, Rechner in Ruhe lassen)

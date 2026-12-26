@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 cargo fmt --check
 cargo clippy --quiet --all-targets -- -D warnings
+python3 crates/kw-python/licenses.py --check
 cargo build --release --quiet
 crates/kw-python/build.sh
 log=$(mktemp -d)

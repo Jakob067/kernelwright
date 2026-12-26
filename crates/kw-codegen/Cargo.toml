@@ -2,7 +2,9 @@
 name = "kw-codegen"
 version.workspace = true
 edition.workspace = true
+description = "Schleifen-IR -> Metal Shading Language"
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

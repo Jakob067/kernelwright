@@ -2,7 +2,9 @@
 name = "kw-search"
 version.workspace = true
 edition.workspace = true
+description = "Suche nach dem schnellsten Plan je Kernel"
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

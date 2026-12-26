@@ -2,7 +2,9 @@
 name = "kw-python"
 version.workspace = true
 edition.workspace = true
+description = "torch.compile-Backend kernelwright"
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 # Getestet wird aus Python (tests/test_torch.py): ohne Python-Prozess fehlen einem Testprogramm die Symbole.
